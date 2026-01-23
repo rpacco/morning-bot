@@ -79,7 +79,7 @@ class PpiCrawler:
 
         soup = BeautifulSoup(response.text, 'html.parser')
     
-        content_div = soup.select_one('div.page-content.blog-content')
+        content_div = soup.select_one('.elementor-widget-theme-post-content')
         content_raw = [elem.get_text(strip=True) for elem in content_div.descendants if elem.name is None]
 
         processed_content = self._process_content(content_raw)
