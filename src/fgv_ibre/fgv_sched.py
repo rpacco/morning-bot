@@ -134,3 +134,10 @@ def run_crawler(logger:logging.Logger, **kwargs) -> pd.DataFrame:
     except Exception as e:
         # logger.error(f"An error occurred in run_crawler: {str(e)}")
         return None
+
+if __name__ == "__main__":
+    _logger = logging.getLogger("fgv_sched_test")
+    _logger.setLevel(logging.INFO)
+    df_sched = run_crawler(logger=_logger)
+    print("\n=== FGV Sched Test ===")
+    print(df_sched)

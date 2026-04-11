@@ -45,6 +45,8 @@ def bcb_calendar(arg, logger = None):
             data = response.json().get('conteudo')
             if data:
                 dataframes.append(pd.DataFrame(data))
+    if not dataframes:
+        return None
     # Concatenate all DataFrames into a single DataFrame
     df = pd.concat(dataframes)
     # Convert 'dataEvento' column to datetime and set it as the DataFrame index
@@ -115,5 +117,8 @@ def bcb_calendar(arg, logger = None):
         return None
     
 if __name__ == "__main__":
-    df_events = bcb_calendar('mes')
-    logging.info(df_events)
+    logging.basicConfig(level=logging.INFO)
+    _logger = logging.getLogger(__name__)
+    df_events = bcb_calendar('mes', logger=_logger)
+    _logger.info("BCB Sched API Return for today:")
+    print(df_events)

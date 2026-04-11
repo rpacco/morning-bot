@@ -17,3 +17,5 @@ numpy
 db-dtypes
 python-bcb
 pydantic>=2.0
+pytest>=8.0.0
+pytest-mock>=3.12.0
