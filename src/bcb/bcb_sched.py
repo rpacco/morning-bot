@@ -1,3 +1,4 @@
+import logging
 import pandas as pd
 from pandas.tseries.offsets import BDay
 from datetime import datetime, timedelta
@@ -98,18 +99,21 @@ def bcb_calendar(arg, logger = None):
     try:
         df = df.loc[f'{today.date()}']
         if isinstance(df, pd.DataFrame):
-            logger.log_text(f"{len(df)} indicators release predicted for today", severity="INFO")
+            logger.info(f"{len(df)} indicators release predicted for today")
             return df
         elif isinstance(df, pd.Series):
-            logger.log_text(f"{len(df)} indicators release predicted for today", severity="INFO")
+            logger.info(f"{len(df)} indicators release predicted for today")
             return df.to_frame().T
         else:
-            logger.log_text("No data returned from BCB scheduler", severity="INFO")
+            logger.info("No data returned from BCB scheduler")
             return None
-    except:
-        logger.log_text(f"No data scheduled for {today.date()}", severity="INFO")
+    except KeyError:
+        logger.info(f"No data scheduled for {today.date()}")
+        return None
+    except Exception as e:
+        logger.error(f"Unexpected error filtering BCB calendar for {today.date()}: {e}")
         return None
     
 if __name__ == "__main__":
     df_events = bcb_calendar('mes')
-    print(df_events)
+    logging.info(df_events)

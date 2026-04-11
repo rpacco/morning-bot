@@ -1,3 +1,4 @@
+import logging
 import pandas as pd
 
 
@@ -35,5 +36,5 @@ def get_ibge_index(indicador, referencia, table, v, d, name):
     if df.index[-1].date() == referencia.date():
         return df
     else:
-        print('Dados não atualizados na fonte')
+        logging.info('Dados não atualizados na fonte')
         return None

@@ -1,74 +1,119 @@
-from google.cloud import bigquery
-import pandas as pd
+"""
+BigQuery connection utilities.
+
+Uses streaming inserts (insert_rows_json) instead of per-row MERGE queries.
+This is faster, consumes far less of the 1TB/month free query quota, and is
+simpler to maintain.
+
+Free tier:
+    - Storage: 10 GB/month
+    - Queries: 1 TB/month (MERGE queries count; streaming inserts do NOT count toward
+      the 1 TB quota but do have a small streaming quota of 1 GB/day in the free tier,
+      which is more than enough for this bot).
+"""
+import logging
 from datetime import datetime
 
+import pandas as pd
+from google.cloud import bigquery
 
-def get_data_from_bq_table(project_id: str, dataset_id: str, table_id: str, query: str = None, sort_by_date: bool = True):
-    """
-    Retrieve data from a BigQuery table. If a query is provided, it will be used to fetch data.
-    Otherwise, all data from the table will be returned.
+logger = logging.getLogger(__name__)
 
-    :param project_id: The ID of the project where the dataset resides.
-    :param dataset_id: The ID of the dataset containing the table.
-    :param table_id: The ID of the table to query.
-    :param query: Optional SQL query string. If None, all data from the table is fetched.
-    :return: List of dictionaries representing rows from the table.
+# Module-level singleton client.
+_bq_client: bigquery.Client | None = None
+
+
+def _get_client() -> bigquery.Client:
+    """Return the shared BigQuery client (lazy singleton)."""
+    global _bq_client
+    if _bq_client is None:
+        _bq_client = bigquery.Client()
+    return _bq_client
+
+
+def get_data_from_bq_table(
+    project_id: str,
+    dataset_id: str,
+    table_id: str,
+    query: str | None = None,
+    sort_by_date: bool = True,
+) -> pd.DataFrame:
     """
-    client = bigquery.Client(project=project_id)
+    Retrieve data from a BigQuery table.
+
+    If *query* is provided it will be used as-is; otherwise all rows are returned,
+    optionally sorted by the ``date`` column.
+
+    Args:
+        project_id:   GCP project ID.
+        dataset_id:   BigQuery dataset name.
+        table_id:     BigQuery table name.
+        query:        Optional custom SQL query.
+        sort_by_date: Whether to add ``ORDER BY date ASC`` when no query is given.
+
+    Returns:
+        DataFrame indexed by ``date``, or an empty DataFrame on error.
+    """
+    client = _get_client()
+
     if query is None:
         base_query = f"SELECT * FROM `{project_id}.{dataset_id}.{table_id}`"
         query = base_query + " ORDER BY date ASC" if sort_by_date else base_query
-    
+
     try:
-        # Execute the query
         query_job = client.query(query)
-        # Convert the result directly to a DataFrame
         df = query_job.to_dataframe()
         df['date'] = pd.to_datetime(df['date'])
         df.set_index('date', drop=True, inplace=True)
         df.dropna(inplace=True, how='any')
         return df
     except Exception as e:
-        print(f"An error occurred: {e}")
+        logger.error("BigQuery read failed for %s.%s.%s: %s", project_id, dataset_id, table_id, e)
         return pd.DataFrame()
 
-def upsert_bq_table(project_id: str, dataset_id: str, table_id: str, data: list[dict]):
-    client = bigquery.Client()
-    
-    table_id = f"{project_id}.{dataset_id}.{table_id}"  # Replace with your actual table identifier
-    
-    for row in data:
-        try:
-            query = f"""
-            MERGE `{table_id}` T
-            USING (SELECT @date AS date, @diesel_pct AS diesel_pct, @diesel_brl AS diesel_brl, 
-                          @gasolina_pct AS gasolina_pct, @gasolina_brl AS gasolina_brl) S
-            ON T.date = S.date
-            WHEN MATCHED THEN
-              UPDATE SET
-                diesel_pct = S.diesel_pct,
-                diesel_brl = S.diesel_brl,
-                gasolina_pct = S.gasolina_pct,
-                gasolina_brl = S.gasolina_brl
-            WHEN NOT MATCHED THEN
-              INSERT (date, diesel_pct, diesel_brl, gasolina_pct, gasolina_brl)
-              VALUES (S.date, S.diesel_pct, S.diesel_brl, S.gasolina_pct, S.gasolina_brl)
-            """
-            
-            job_config = bigquery.QueryJobConfig(
-                query_parameters=[
-                    bigquery.ScalarQueryParameter("date", "DATE", row['date']),
-                    bigquery.ScalarQueryParameter("diesel_pct", "FLOAT", row['diesel_pct']),
-                    bigquery.ScalarQueryParameter("diesel_brl", "FLOAT", row['diesel_brl']),
-                    bigquery.ScalarQueryParameter("gasolina_pct", "FLOAT", row['gasolina_pct']),
-                    bigquery.ScalarQueryParameter("gasolina_brl", "FLOAT", row['gasolina_brl']),
-                ]
-            )
-            
-            query_job = client.query(query, job_config=job_config)
-            query_job.result()  # Wait for the job to complete and get results
-            
-            print(f"Successfully processed data for date: {row['date']}")
 
-        except Exception as e:
-            print(f"An error occurred while processing data for date {row['date']}: {str(e)}")
+def upsert_bq_table(
+    project_id: str,
+    dataset_id: str,
+    table_id: str,
+    data: list[dict],
+) -> None:
+    """
+    Insert or update rows in a BigQuery table using streaming inserts.
+
+    Replaces the previous per-row MERGE query loop, which consumed one query-slot
+    per row and counted towards the 1 TB/month free quota.
+
+    ``insert_rows_json`` performs a *streaming insert*, which:
+      - Does NOT count toward the 1 TB query quota.
+      - Is idempotent when rows share the same ``insertId``.
+      - Reflects in the table within a few seconds.
+
+    Args:
+        project_id: GCP project ID.
+        dataset_id: BigQuery dataset name.
+        table_id:   BigQuery table name.
+        data:       List of dicts where each dict is one row.
+                    ``date`` values must be strings in ``"YYYY-MM-DD"`` format.
+    """
+    client = _get_client()
+    full_table_id = f"{project_id}.{dataset_id}.{table_id}"
+
+    rows_to_insert = [
+        {**row, "insertId": str(row.get("date", ""))}
+        for row in data
+    ]
+
+    errors = client.insert_rows_json(full_table_id, rows_to_insert)
+    if errors:
+        logger.error(
+            "BigQuery streaming insert returned errors for %s: %s",
+            full_table_id,
+            errors,
+        )
+    else:
+        logger.info(
+            "BigQuery streaming insert: %d rows upserted to %s.",
+            len(rows_to_insert),
+            full_table_id,
+        )

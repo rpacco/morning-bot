@@ -1,27 +1,30 @@
+import logging
 from datetime import datetime
 from bcb.sgs import get as sgs_get
 import pandas as pd
 import requests
+from requests.adapters import HTTPAdapter
 
 
 def get_bc_serie(series: list, name: str, colunas: list, reference: datetime.date, raw: bool = False, multiplicador: int = 1):
+    # Use a proper Session with a custom User-Agent instead of monkey-patching
+    # the global requests.get, which is not thread-safe.
     session = requests.Session()
     session.headers.update({
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "application/json, text/plain, */*"
+        "Accept": "application/json, text/plain, */*",
     })
-    original_get = requests.get
-    requests.get = session.get
-    
+    adapter = HTTPAdapter(max_retries=3)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+
     dict_codes = dict(zip(colunas, series))
     try:
         df_merged = sgs_get(codes=dict_codes)
         df_merged.rename_axis('data', axis='index', inplace=True)
     except Exception as e:
-        print(f"Error for series: {e}")
+        logging.error(f"Error fetching BCB series {name}: {e}")
         return None
-    finally:
-        requests.get = original_get
         
     df_merged = df_merged * multiplicador
     df_merged.name = name
@@ -34,5 +37,5 @@ def get_bc_serie(series: list, name: str, colunas: list, reference: datetime.dat
     if df_merged.index[-1].date() == reference.date():
         return df_merged
     else:
-        print('Dados não atualizados na fonte')
+        logging.info('Dados não atualizados na fonte')
         return None

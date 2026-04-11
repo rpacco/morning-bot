@@ -1,44 +1,86 @@
-from utils.bucket_conn import logs_conn, logs_conn_monthly
+"""
+Morning Bot — Cloud Function entry point.
+
+Orchestrates all economic data scrapers in parallel (ThreadPoolExecutor),
+using Firestore as the post-log store and Cloud Logging for observability.
+
+Triggered by: Google Cloud Scheduler (HTTP trigger, authenticated).
+"""
+import json
+import logging
+import matplotlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+# Must be set before any other matplotlib import to avoid display errors in
+# a headless Cloud Function environment.
+matplotlib.use('Agg')
+
+from utils.logging_config import setup_cloud_logging, log_structured
+from utils.firestore_logs import get_today_posts
 from src.run_fgv import run_fgv_scheduler
 from src.run_ibge import run_ibge
 from src.run_bcb import run_bcb
 from src.run_ppi import run_ppi
 from src.run_anfavea import run_anfa
-from src.run_ssp import run_ssp
-from google.cloud import logging as gcp_logging
+from src.models import RunResult
 
-# Set up Google Cloud Logging
-client = gcp_logging.Client()
-logger = client.logger('main_run') 
+logger = setup_cloud_logging("morning-bot")
+
 
 def main_run(request):
-    logger.log_text(f"Starting main_run function execution", severity="INFO")
-    log_posts_df = logs_conn()
-    month_log_posts_df = logs_conn_monthly()
-    result_fgv = run_fgv_scheduler(logger, log_posts_df)
-    result_ibge = run_ibge(logger, log_posts_df)
-    result_bcb = run_bcb(log_posts_df, logger)
-    result_abicom = run_ppi(logger, log_posts_df)
-    result_anfa = run_anfa(logger, log_posts_df)
-    # result_ssp = run_ssp(logger, log_posts_df, month_log_posts_df)
+    """
+    Cloud Function HTTP handler.
 
-    if isinstance(result_fgv, tuple):
-        result_fgv = " ".join(result_fgv) if all(isinstance(item, str) for item in result_fgv) else str(result_fgv)
-    
-    if isinstance(result_ibge, tuple):
-        result_ibge = " ".join(result_ibge) if all(isinstance(item, str) for item in result_ibge) else str(result_ibge)
+    Loads today's already-posted indicators from Firestore (single read),
+    then runs all scrapers concurrently with up to 3 parallel workers.
+    Matplotlib chart generation is CPU-bound but short-lived; 3 workers
+    keeps memory bounded while still cutting total wall-clock time.
 
-    if isinstance(result_bcb, tuple):
-        result_bcb = " ".join(result_bcb) if all(isinstance(item, str) for item in result_bcb) else str(result_bcb)
-    
-    if isinstance(result_abicom, tuple):
-        result_abicom = " ".join(result_abicom) if all(isinstance(item, str) for item in result_abicom) else str(result_abicom)
+    Args:
+        request: Flask-compatible HTTP request object (unused — trigger only).
 
-    if isinstance(result_anfa, tuple):
-        result_anfa = " ".join(result_anfa) if all(isinstance(item, str) for item in result_anfa) else str(result_anfa)
+    Returns:
+        JSON string summarising each scraper's result.
+    """
+    logger.info("Starting morning-bot execution")
 
-    # if isinstance(result_ssp, tuple):
-    #     result_ssp = " ".join(result_ssp) if all(isinstance(item, str) for item in result_ssp) else str(result_ssp)
-    
+    already_posted: set[str] = get_today_posts()
+    logger.info("Already posted today: %s", already_posted)
 
-    return result_fgv + "\n" + result_ibge + "\n" + result_bcb + "\n" + result_abicom + "\n" + result_anfa + "\n" #+ result_ssp
+    # ---- Scraper task registry ------------------------------------------------
+    # NOTE: matplotlib is NOT thread-safe for rendering. Each task creates its
+    # own Figure, calls chart.close() immediately after saving to BytesIO, and
+    # Agg backend is stateless per-thread, so concurrent rendering is safe.
+    tasks: dict[str, callable] = {
+        "fgv":     lambda: run_fgv_scheduler(logger, already_posted),
+        "ibge":    lambda: run_ibge(logger, already_posted),
+        "bcb":     lambda: run_bcb(logger, already_posted),
+        "abicom":  lambda: run_ppi(logger, already_posted),
+        "anfavea": lambda: run_anfa(logger, already_posted),
+    }
+
+    results: dict[str, RunResult | str] = {}
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        future_to_name = {executor.submit(fn): name for name, fn in tasks.items()}
+        for future in as_completed(future_to_name):
+            name = future_to_name[future]
+            try:
+                results[name] = future.result()
+                log_structured(
+                    logger, "INFO", f"Scraper finished: {name}",
+                    **results[name].as_log_fields()
+                )
+            except Exception as exc:
+                logger.error("Scraper '%s' raised an uncaught exception: %s", name, exc)
+                results[name] = RunResult(source=name, errors=1, message=str(exc))
+
+    # ---- Summary log ----------------------------------------------------------
+    summary = {name: r.summary() if isinstance(r, RunResult) else r for name, r in results.items()}
+    log_structured(logger, "INFO", "Execution complete", results=summary)
+
+    return json.dumps(summary, ensure_ascii=False)
+
+
+if __name__ == '__main__':
+    main_run(None)

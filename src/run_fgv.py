@@ -1,3 +1,4 @@
+import logging
 import pandas as pd
 import os
 from src.fgv_ibre.client_login import FGVPortalClient
@@ -5,50 +6,62 @@ from src.fgv_ibre.fgv_ibre import FGVSpider
 from src.fgv_ibre.fgv_sched import run_crawler
 from src.fgv_ibre.gen_viz import chart_viz
 from src.fgv_ibre.tweet import gen_text, create_tweet
-from utils.bucket_conn import update_logs_conn
+from src.models import RunResult
+from utils.firestore_logs import mark_as_posted
 
-def run_fgv_scheduler(logger, logs_df):
-    logger.log_text("Starting FGV scheduler crawler", severity="INFO")
+
+def run_fgv_scheduler(logger: logging.Logger, already_posted: set[str]) -> RunResult:
+    """
+    Run the FGV/IBRE scheduler: fetch, visualize, and post each indicator.
+
+    Args:
+        logger:         Configured logger (from utils.logging_config).
+        already_posted: Set of indicator names already posted today (from Firestore).
+
+    Returns:
+        RunResult with counts of processed, skipped, error, and no-data indicators.
+    """
+    logger.info("Starting FGV scheduler crawler")
 
     df = run_crawler(logger=logger)
 
     if df is None or df.empty:
-        logger.log_text("FGV scheduler returned no data.", severity="WARNING")
-        return "No FGV data to process"
+        logger.warning("FGV scheduler returned no data.")
+        return RunResult(source="fgv", message="No FGV data to process")
 
     df = df.apply(lambda x: x.map(lambda y: y.isoformat() if isinstance(y, pd.Timestamp) else y))
 
-    processed_count = 0
-    error_count = 0
-    already_tweeted = 0
-    spider_no_data = 0
+    result = RunResult(source="fgv")
 
-    for _, row in df.iterrows():    
+    for _, row in df.iterrows():
         title = row['title']
-        if title in logs_df['indicator'].values:  # Check if the indicator is already logged
-            logger.log_text(f"Indicator already tweeted: {title}", severity="INFO")
-            already_tweeted += 1
+        if title in already_posted:
+            logger.info("Indicator already tweeted: %s", title)
+            result.skipped += 1
             continue
 
         codes = row['codes']
         ct_titles = row['meta']
-        sched_time = f'{row["hora"][0]} {row["hora"][-1] if row["hora"][-1] else 0}'
         ref_date = pd.to_datetime(row['reference']).date()
         name = row['name']
         subtitle = row['subtitle']
         emojis = row['emojis']
 
-        logger.log_text(f"Running FGVSpider for {title} at {sched_time}", severity="INFO")
+        logger.info("Running FGVSpider for %s", title)
         try:
             fgv_user = os.environ.get("FGV_USER")
             fgv_password = os.environ.get("FGV_PASSWORD")
             fgv_portal = FGVPortalClient(gcp_logging_client=logger)
             client = fgv_portal.login(fgv_user, fgv_password)
+            logger.debug("FGV client obtained: %s", client)
+
             spider = FGVSpider(client=client, serie=codes, columns=ct_titles, logger=logger, ref_date=ref_date)
             result_df = spider.run()
+            logger.debug("Spider result for %s: %s", title, result_df)
+
             if result_df is None or result_df.empty:
-                logger.log_text(f"Spider returned no data for {title}", severity="WARNING")
-                spider_no_data += 1
+                logger.warning("Spider returned no data for %s", title)
+                result.no_data += 1
                 continue
 
             try:
@@ -56,20 +69,21 @@ def run_fgv_scheduler(logger, logs_df):
                 img_buff = chart_viz(result_df, name, subtitle, logger)
                 create_tweet(text=twt_text, image_path=f"{title}", image_buffer=img_buff)
                 img_buff.close()
-                logger.log_text(f"Tweet created and sent for {title}", severity="INFO")
-                logs_df.loc[len(logs_df)] = {"source": "fgv", "indicator": title, "posted": True}
-                update_logs_conn(logs_df)
-                processed_count += 1
+                logger.info("Tweet created and sent for %s", title)
+                mark_as_posted("fgv", title)
+                result.processed += 1
             except Exception as e:
-                logger.log_text(f"Failed to tweet data of indicator: {title} - {str(e)}", severity="ERROR")
-                error_count += 1
+                logger.error("Failed to tweet data of indicator: %s - %s", title, e)
+                result.errors += 1
         except Exception as e:
-            logger.log_text(f"Unexpected error while processing {title}: {str(e)}", severity="ERROR")
-            error_count += 1
+            logger.error("Unexpected error while processing %s: %s", title, e)
+            result.errors += 1
 
-    # Here we return a summary of the processing results
-    return (f"FGV Scheduler: "
-            f"Processed {processed_count} new indicators, "
-            f"{error_count} errors encountered, "
-            f"{already_tweeted} indicators already tweeted, "
-            f"{spider_no_data} indicators had no data from spider.")
+    return result
+
+
+if __name__ == "__main__":
+    _logger = logging.getLogger(__name__)
+    logging.basicConfig(level=logging.INFO)
+    run_result = run_fgv_scheduler(_logger, set())
+    _logger.info(run_result.summary())

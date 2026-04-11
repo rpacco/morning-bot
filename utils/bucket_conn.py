@@ -2,6 +2,7 @@ from google.cloud import storage
 import pandas as pd
 from datetime import datetime, timedelta
 import io
+import logging
 
 def logs_conn():
     today = datetime.today().date()
@@ -17,7 +18,7 @@ def logs_conn():
         csv_content = blob.download_as_text()
         df = pd.read_csv(io.StringIO(csv_content))
     except Exception as e:
-        print(f"File does not exist or an error occurred: {e}")
+        logging.info(f"File does not exist or an error occurred: {e}")
         df = pd.DataFrame(columns=["source", "indicator", "posted"])
         
         # Create the intermediate directory if it does not exist
@@ -25,7 +26,7 @@ def logs_conn():
         bucket.blob(intermediate_dir).upload_from_string('', content_type='application/x-directory')
         
         blob.upload_from_string(df.to_csv(index=False), content_type='text/csv')
-        print(f"Created new CSV file: {file_name}")
+        logging.info(f"Created new CSV file: {file_name}")
 
     return df
 
@@ -56,7 +57,7 @@ def logs_conn_monthly():
             df = pd.read_csv(io.StringIO(csv_content))
             df_monthly = pd.concat([df_monthly, df], ignore_index=True)
         except Exception as e:
-            print(f"File does not exist or an error occurred: {e}")
+            logging.info(f"File does not exist or an error occurred: {e}")
 
     return df_monthly
 
@@ -82,7 +83,7 @@ def update_logs_conn(df):
     try:
         # Upload the DataFrame as a CSV file to GCS
         blob.upload_from_string(csv_data, content_type='text/csv')
-        print(f"Updated tt_logs CSV file: {file_name}")
+        logging.info(f"Updated tt_logs CSV file: {file_name}")
 
     except Exception as e:
-        print(f"An error occurred while updating the tt logs CSV file: {e}")
+        logging.info(f"An error occurred while updating the tt logs CSV file: {e}")

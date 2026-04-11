@@ -6,11 +6,11 @@ from datetime import datetime
 
 
 def run_ssp(logger, logs_df, month_logs_df):
-    logger.log_text("Starting SSP crawler", severity="INFO")
+    logger.info("Starting SSP crawler")
     name = 'roubos'
 
     if name in month_logs_df['indicator'].values:
-        logger.log_text(f"Indicator already tweeted: {name}", severity="INFO")
+        logger.info(f"Indicator already tweeted: {name}")
         return 'SSP crawler already tweeted!'
     
     today = datetime.today().date()
@@ -21,10 +21,10 @@ def run_ssp(logger, logs_df, month_logs_df):
         create_tweet(text=twt_txt, image_path=name, image_buffer=chart)
         chart.close()
 
-        logger.log_text(f"Tweet created and sent for {name}", severity="INFO")
+        logger.info(f"Tweet created and sent for {name}")
         logs_df.loc[len(logs_df)] = {"source": "ssp", "indicator": name, "posted": True}
         update_logs_conn(logs_df)
         return 'SSP crawler tweeted sucessfully!'
     else:
-        logger.log_text("SSP data nao atualizado na fonte", severity="INFO")
+        logger.info("SSP data nao atualizado na fonte")
         return "SSP data nao atualizado na fonte"

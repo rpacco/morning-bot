@@ -170,3 +170,7 @@ notebooks/
 *test.py
 
 .vscode/
+
+# cred
+gcp_cred.json
+gcp-credentials.json

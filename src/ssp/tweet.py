@@ -1,3 +1,4 @@
+import logging
 import pandas as pd
 import os
 import tweepy
@@ -69,4 +70,4 @@ def create_tweet(text, image_path, image_buffer):
     
     # Send Tweet with Text and media ID
     client.create_tweet(text=text, media_ids=[media_id])
-    print("Tweeted!")
+    logging.info("Tweeted!")

@@ -55,13 +55,13 @@ def run_crawler(logger=None, **kwargs) -> pd.DataFrame:
     
     if isinstance(df, pd.DataFrame) and not df.empty:
         if logger:
-            logger.log_text(f"{len(df)} indicators release predicted for today", severity="INFO")
+            logger.info(f"{len(df)} indicators release predicted for today")
         return df
     elif isinstance(df, pd.Series) and not df.empty:
         if logger:
-            logger.log_text(f"{len(df)} indicators release predicted for today", severity="INFO")
+            logger.info(f"{len(df)} indicators release predicted for today")
         return df.to_frame().T
     else:
         if logger:
-            logger.log_text("No data returned from IBGE scheduler", severity="WARNING")
+            logger.warning("No data returned from IBGE scheduler")
         return None

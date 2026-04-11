@@ -1,30 +1,41 @@
+import logging
 import pandas as pd
 from src.ibge.ibge import get_ibge_index
 from src.ibge.ibge_sched import run_crawler
 from src.ibge.gen_viz import wrangle, gen_chart
 from src.ibge.tweet import gen_text, create_tweet
-from utils.bucket_conn import update_logs_conn
+from src.models import RunResult
+from utils.firestore_logs import mark_as_posted
 
-def run_ibge(logger, logs_df):
-    logger.log_text("Starting IBGE scheduler crawler", severity="INFO")
+
+def run_ibge(logger: logging.Logger, already_posted: set[str]) -> RunResult:
+    """
+    Run the IBGE scheduler crawler: fetch, visualize, and post each indicator.
+
+    Args:
+        logger:         Configured logger.
+        already_posted: Set of indicator names already posted today (from Firestore).
+
+    Returns:
+        RunResult with counts of processed, skipped, error, and no-data indicators.
+    """
+    logger.info("Starting IBGE scheduler crawler")
 
     df = run_crawler(logger=logger)
 
     if df is None or df.empty:
-        logger.log_text("IBGE scheduler returned no data.", severity="WARNING")
-        return "No IBGE data to process"
+        logger.warning("IBGE scheduler returned no data.")
+        return RunResult(source="ibge", message="No IBGE data to process")
 
     df = df.apply(lambda x: x.map(lambda y: y.isoformat() if isinstance(y, pd.Timestamp) else y))
 
-    processed_count = 0
-    errors = []
-    already_tweeted = []
+    result = RunResult(source="ibge")
 
-    for index, row in df.iterrows():    
+    for _, row in df.iterrows():
         name = row['name']
-        if name in logs_df['indicator'].values:  # Check if the indicator is already logged
-            logger.log_text(f"Indicator already tweeted: {name}", severity="INFO")
-            already_tweeted.append(name)
+        if name in already_posted:
+            logger.info("Indicator already tweeted: %s", name)
+            result.skipped += 1
             continue
 
         title = row['title']
@@ -33,33 +44,27 @@ def run_ibge(logger, logs_df):
         v = row['v']
         d = row['d']
         subtitle = row['subtitle']
-        
-        logger.log_text(f"Running IBGE crawler for {name}", severity="INFO")
+
+        logger.info("Running IBGE crawler for %s", name)
         try:
             df_raw = get_ibge_index(title, reference, table, v, d, name)
             df_clean = wrangle(df_raw)
-            
+
             if df_clean.empty:
-                logger.log_text(f"No data returned for cleaning for {name}", severity="WARNING")
+                logger.warning("No data returned for cleaning for %s", name)
+                result.no_data += 1
                 continue
 
             twt_text = gen_text(df_clean, f"{name}")
             chart = gen_chart(df_clean, name, subtitle)
             create_tweet(twt_text, image_path=f"{name}", image_buffer=chart)
             chart.close()
-            
-            logger.log_text(f"Tweet created and sent for {name}", severity="INFO")
-            logs_df.loc[len(logs_df)] = {"source": "ibge", "indicator": name, "posted": True}
-            update_logs_conn(logs_df)
-            processed_count += 1
-        except Exception as e:
-            logger.log_text(f"Failed to process data of indicator: {name} - {str(e)}", severity="ERROR")
-            errors.append(f"Failed to process data of indicator: {name} - {str(e)}")
 
-    # Format the return value to handle multiple outcomes
-    return (
-        f"IBGE Scheduler: "
-        f"Processed {processed_count} new indicators, "
-        f"{errors} errors encountered, "
-        f"{already_tweeted} indicators already tweeted, "
-        )
+            logger.info("Tweet created and sent for %s", name)
+            mark_as_posted("ibge", name)
+            result.processed += 1
+        except Exception as e:
+            logger.error("Failed to process indicator %s: %s", name, e)
+            result.errors += 1
+
+    return result

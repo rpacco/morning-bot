@@ -5,9 +5,12 @@ import matplotlib.dates as mdates
 from matplotlib.lines import Line2D
 import adjustText
 from io import BytesIO
-from google.cloud import logging as gcp_logging
+import logging
 
-def chart_viz(df, name, subtitle, logger: gcp_logging.Logger):
+# Configure basic logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+
+def chart_viz(df, name, subtitle, logger: logging.Logger):
     try:
         df = df.iloc[-60:, ]
         dpi = 100
@@ -93,9 +96,9 @@ def chart_viz(df, name, subtitle, logger: gcp_logging.Logger):
         plt.savefig(img_buffer, format='jpg', bbox_inches='tight', dpi=dpi)
         img_buffer.seek(0)
 
-        logger.log_text(f'{name} chart created successfully!', severity="INFO")
+        logger.info(f'{name} chart created successfully!')
         return img_buffer
     
     except Exception as e:
-        logger.log_text(f"Error creating chart for {name}: {str(e)}", severity="ERROR")
+        logger.error(f"Error creating chart for {name}: {str(e)}")
         raise  # Re-raise the exception if you want it to be handled by the caller, or handle it here if you don't

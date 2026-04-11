@@ -2,7 +2,10 @@ import httpx
 import time
 import re
 from urllib.parse import unquote
-from google.cloud import logging as gcp_logging
+import logging
+
+# Configure basic logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
 class FGVPortalClient:
     BASE_URL = "https://autenticacao-ibre.fgv.br/ProdutosDigitais"
@@ -12,13 +15,13 @@ class FGVPortalClient:
         "OutSystems-client-env": "browser"
     }
 
-    def __init__(self, max_retries: int = 2, gcp_logging_client: gcp_logging.Client = None):
+    def __init__(self, max_retries: int = 2, gcp_logging_client: logging.Logger = None):
         self.client = httpx.Client(follow_redirects=True, timeout=10.0)
         self.csrf_token: str | None = None
         self.module_version: str | None = None
         self.current_url: str | None = None
         self.max_retries = max_retries
-        self.gcp_logger = gcp_logging_client or gcp_logging.Client()
+        self.gcp_logger = gcp_logging_client or logging.Logger()
 
     def login(self, username: str, password: str) -> httpx.Client | bool:
         """Handle the complete login flow to FGV Portal with retry mechanism"""
@@ -33,23 +36,23 @@ class FGVPortalClient:
                 if isinstance(result, httpx.Client):
                     return self.client
                 elif result == "retry":
-                    self.gcp_logger.log_text(f"Retrying login with new CSRF token (attempt {attempt+1}/{self.max_retries})", severity="WARNING")
+                    self.gcp_logger.warning(f"Retrying login with new CSRF token (attempt {attempt+1}/{self.max_retries})")
                     self._refresh_csrf_token()
                 else:
                     return False
 
-            self.gcp_logger.log_text(f"Failed to login after {self.max_retries} attempts", severity="ERROR")
+            self.gcp_logger.error(f"Failed to login after {self.max_retries} attempts")
             return False
         except httpx.NetworkError as e:
-            self.gcp_logger.log_text(f"Network error during login: {e}", severity="ERROR")
+            self.gcp_logger.error(f"Network error during login: {e}")
             return False
         except Exception as e:
-            self.gcp_logger.log_text(f"Unexpected error: {e}", severity="ERROR")
+            self.gcp_logger.error(f"Unexpected error: {e}")
             return False
 
     def _initialize_session(self):
         """Visita a página inicial do portal"""
-        self.gcp_logger.log_text("Visiting initial portal page...", severity="INFO")
+        self.gcp_logger.info("Visiting initial portal page...")
         response = self.client.get("https://portalibre.fgv.br/")
         self.current_url = str(response.url)
 
@@ -59,27 +62,27 @@ class FGVPortalClient:
         url = f"{self.BASE_URL}/moduleservices/moduleversioninfo?{timestamp}"
         headers = self.DEFAULT_HEADERS | {"Referer": self.BASE_URL + "/"}
 
-        self.gcp_logger.log_text("Getting module version info...", severity="INFO")
+        self.gcp_logger.info("Getting module version info...")
         response = self._make_request("GET", url, headers=headers)
         version_info = response.json()
         self.module_version = version_info.get('versionToken')
-        self.gcp_logger.log_text(f"Module version: {self.module_version}", severity="INFO")
+        self.gcp_logger.info(f"Module version: {self.module_version}")
 
     def _fetch_module_info(self):
         """Busca informações do módulo com o token de versão"""
         url = f"{self.BASE_URL}/moduleservices/moduleinfo?{self.module_version}"
         headers = self.DEFAULT_HEADERS | {"Referer": self.BASE_URL + "/"}
         
-        self.gcp_logger.log_text("Getting module info...", severity="INFO")
+        self.gcp_logger.info("Getting module info...")
         self._make_request("GET", url, headers=headers)
 
     def _refresh_csrf_token(self):
         """Atualiza o token CSRF a partir dos cookies"""
         self.csrf_token = self._extract_csrf_token_from_cookies()
         if self.csrf_token:
-            self.gcp_logger.log_text(f"CSRF token refreshed: {self.csrf_token}", severity="DEBUG")
+            self.gcp_logger.debug(f"CSRF token refreshed: {self.csrf_token}")
         else:
-            self.gcp_logger.log_text("No CSRF token found in cookies.", severity="WARNING")
+            self.gcp_logger.warning("No CSRF token found in cookies.")
 
     def _attempt_login(self, username: str, password: str):
         """Tenta realizar o login uma vez"""
@@ -94,14 +97,14 @@ class FGVPortalClient:
 
         payload = self._build_login_payload(username, password)
 
-        self.gcp_logger.log_text("Sending login request...", severity="INFO")
+        self.gcp_logger.info("Sending login request...")
         response = self._make_request("POST", url, headers=headers, json=payload)
         
         # Tenta atualizar o CSRF token da resposta
         new_csrf = self._extract_csrf_token_from_header(response.headers.get('set-cookie', ''))
         if new_csrf:
             self.csrf_token = new_csrf
-            self.gcp_logger.log_text(f"Updated CSRF token from response: {self.csrf_token}", severity="DEBUG")
+            self.gcp_logger.debug(f"Updated CSRF token from response: {self.csrf_token}")
 
         return self._handle_login_response(response)
 
@@ -142,30 +145,30 @@ class FGVPortalClient:
         """Processa a resposta do login"""
         if response.status_code == 200:
             data = response.json()
-            self.gcp_logger.log_text("Login request successful", severity="INFO")
+            self.gcp_logger.info("Login request successful")
             if data['data']['FLG_Sucesso']:
-                self.gcp_logger.log_text(f"Login success: {data['data']['DS_Msg']}", severity="INFO")
+                self.gcp_logger.info(f"Login success: {data['data']['DS_Msg']}")
                 free_url = data['data'].get('URL_Gratuito')
-                self.gcp_logger.log_text(f"Redirecting to free URL: {free_url}", severity="INFO")
+                self.gcp_logger.info(f"Redirecting to free URL: {free_url}")
                 try:
                     # Redireciona para a URL gratuita e atualiza o cliente
                     free_url_response = self.client.get(free_url)  # Usa self.client diretamente
                     if 200 <= free_url_response.status_code < 300:
-                        self.gcp_logger.log_text("Successfully accessed free URL", severity="INFO")
+                        self.gcp_logger.info("Successfully accessed free URL")
                         self.current_url = free_url
-                        self.gcp_logger.log_text("Returning client...", severity="INFO")
+                        self.gcp_logger.info("Returning client...")
                         return self.client
                     else:
-                        self.gcp_logger.log_text(f"Unexpected status code accessing free URL: {free_url_response.status_code}", severity="WARNING")
+                        self.gcp_logger.warning(f"Unexpected status code accessing free URL: {free_url_response.status_code}")
                 except Exception as e:
-                    self.gcp_logger.log_text(f"Fatal error after redirect: {e}", severity="ERROR")
+                    self.gcp_logger.error(f"Fatal error after redirect: {e}")
                 except httpx.RequestError as e:
-                    self.gcp_logger.log_text(f"Request error accessing free URL: {e}", severity="ERROR")
+                    self.gcp_logger.error(f"Request error accessing free URL: {e}")
             else:
-                self.gcp_logger.log_text(f"Login failed: {data['data']['DS_Msg']}", severity="ERROR")
+                self.gcp_logger.error(f"Login failed: {data['data']['DS_Msg']}")
                 return False
         else:
-            self.gcp_logger.log_text(f"Login failed with status code: {response.status_code}", severity="ERROR")
+            self.gcp_logger.error(f"Login failed with status code: {response.status_code}")
             if response.status_code in [401, 403]:
                 return "retry"
             return False
@@ -178,10 +181,10 @@ class FGVPortalClient:
             self.current_url = str(response.url)
             return response
         except httpx.HTTPStatusError as e:
-            self.gcp_logger.log_text(f"HTTP error {e.response.status_code} for {url}", severity="ERROR")
+            self.gcp_logger.error(f"HTTP error {e.response.status_code} for {url}")
             return response
         except httpx.RequestError as e:
-            self.gcp_logger.log_text(f"Request error for {url}: {e}", severity="ERROR")
+            self.gcp_logger.error(f"Request error for {url}: {e}")
             raise
 
     def _extract_csrf_token_from_cookies(self) -> str | None:

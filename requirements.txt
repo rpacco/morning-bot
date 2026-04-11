@@ -10,8 +10,10 @@ google-cloud-logging
 google-cloud-storage
 google-cloud-bigquery
 google-cloud-bigquery-storage
+google-cloud-firestore
 lxml
 matplotlib
 numpy
 db-dtypes
 python-bcb
+pydantic>=2.0
