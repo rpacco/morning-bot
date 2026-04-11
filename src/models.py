@@ -28,5 +28,13 @@ class RunResult(BaseModel):
         )
 
     def as_log_fields(self) -> dict:
-        """Return fields suitable for structured Cloud Logging."""
-        return self.model_dump()
+        """
+        Return fields suitable for structured Cloud Logging.
+
+        The 'message' field is renamed to 'result_message' to avoid colliding
+        with the 'message' positional parameter of log_structured().
+        """
+        data = self.model_dump()
+        if "message" in data:
+            data["result_message"] = data.pop("message")
+        return data
