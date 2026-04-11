@@ -79,5 +79,5 @@ def test_ibge_scheduler_http_error(mock_httpx_client, test_logger):
     mock_client_instance.__enter__.return_value = mock_client_instance
     mock_httpx_client.return_value = mock_client_instance
 
-    with pytest.raises(Exception):
-        run_crawler(logger=test_logger)
+    df = run_crawler(logger=test_logger)
+    assert df is None

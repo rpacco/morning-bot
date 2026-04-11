@@ -2,10 +2,11 @@ import logging
 import pandas as pd
 from src.bcb.bcb_sched import bcb_calendar
 from src.bcb.bcb import get_bc_serie
-from src.bcb.tweet import (
-    text_fiscais, text_pct, text_cambio, create_tweet, text_credito,
+from src.bcb.build_messages import (
+    text_fiscais, text_pct, text_cambio, text_credito,
     text_juros, text_credito_livredir, text_correntes, text_m2
 )
+from utils.twitter_client import create_tweet
 from src.bcb.gen_viz import (
     viz_fiscais, viz_pct, viz_cambio, viz_externo, viz_credito,
     viz_juros, viz_credito_livredir, viz_correntes, viz_m2
@@ -113,3 +114,50 @@ def run_bcb(logger: logging.Logger, already_posted: set[str]) -> RunResult:
             result.errors += 1
 
     return result
+
+if __name__ == '__main__':
+    import argparse
+    from unittest.mock import patch
+    from datetime import datetime
+
+    parser = argparse.ArgumentParser(description="Run BCB crawler manually.")
+    parser.add_argument('--date', type=str, help="Target date in YYYY-MM-DD format (default: today)")
+    parser.add_argument('--dry-run', action='store_true', help="Do not tweet or save to Firestore")
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+    _logger = logging.getLogger("run_bcb_cli")
+
+    target_date = datetime.strptime(args.date, "%Y-%m-%d") if args.date else datetime.today()
+    _logger.info(f"Target date set to: {target_date.date()}")
+
+    patchers = []
+    
+    if args.date:
+        dt_patcher = patch('src.bcb.bcb_sched.datetime')
+        mock_dt = dt_patcher.start()
+        mock_dt.today.return_value = target_date
+        patchers.append(dt_patcher)
+
+    if args.dry_run:
+        _logger.info("DRY RUN ENABLED - Tweeting and DB updates are disabled.")
+        tweet_patcher = patch('__main__.create_tweet')
+        mock_tweet = tweet_patcher.start()
+        def fake_tweet(text, image_path, image_buffer):
+            _logger.info(f"WOULD TWEET:\n{text}\nIMAGE: {image_path}")
+        mock_tweet.side_effect = fake_tweet
+        patchers.append(tweet_patcher)
+
+        db_patcher = patch('__main__.mark_as_posted')
+        mock_db = db_patcher.start()
+        def fake_db(provider, name):
+            _logger.info(f"WOULD MARK DB: {provider} -> {name}")
+        mock_db.side_effect = fake_db
+        patchers.append(db_patcher)
+
+    try:
+        result = run_bcb(_logger, set())
+        _logger.info(f"FINAL RESULT: {result.summary()}")
+    finally:
+        for p in patchers:
+            p.stop()

@@ -241,7 +241,3 @@ def text_m2(df, name):
     tweet = tweet.replace('nan', 'N/A')
     
     return tweet
-
-
-# Re-export create_tweet from the centralized Twitter client.
-from utils.twitter_client import create_tweet  # noqa: F401

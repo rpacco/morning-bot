@@ -22,6 +22,7 @@ from src.run_ibge import run_ibge
 from src.run_bcb import run_bcb
 from src.run_ppi import run_ppi
 from src.run_anfavea import run_anfa
+from src.run_ssp import run_ssp
 from src.models import RunResult
 
 logger = setup_cloud_logging("morning-bot")
@@ -57,6 +58,7 @@ def main_run(request):
         "bcb":     lambda: run_bcb(logger, already_posted),
         "abicom":  lambda: run_ppi(logger, already_posted),
         "anfavea": lambda: run_anfa(logger, already_posted),
+        "ssp":     lambda: run_ssp(logger, already_posted),
     }
 
     results: dict[str, RunResult | str] = {}

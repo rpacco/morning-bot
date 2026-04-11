@@ -14,5 +14,3 @@ def gen_text(df, name):
 
     return tweet_text
 
-# Re-export create_tweet from the centralized Twitter client.
-from utils.twitter_client import create_tweet  # noqa: F401

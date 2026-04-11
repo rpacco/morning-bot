@@ -174,3 +174,4 @@ notebooks/
 # cred
 gcp_cred.json
 gcp-credentials.json
+.agent

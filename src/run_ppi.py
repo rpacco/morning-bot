@@ -1,6 +1,6 @@
 from src.abicom.ppi import PpiCrawler
 from src.abicom.gen_viz import gen_text, gen_graph
-from src.abicom.tweet import create_tweet
+from utils.twitter_client import create_tweet
 from utils.bq_conn import get_data_from_bq_table, upsert_bq_table
 from utils.firestore_logs import mark_as_posted
 from src.models import RunResult

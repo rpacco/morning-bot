@@ -5,7 +5,8 @@ from src.fgv_ibre.client_login import FGVPortalClient
 from src.fgv_ibre.fgv_ibre import FGVSpider
 from src.fgv_ibre.fgv_sched import run_crawler
 from src.fgv_ibre.gen_viz import chart_viz
-from src.fgv_ibre.tweet import gen_text, create_tweet
+from src.fgv_ibre.build_messages import gen_text
+from utils.twitter_client import create_tweet
 from src.models import RunResult
 from utils.firestore_logs import mark_as_posted
 

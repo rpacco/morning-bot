@@ -50,7 +50,3 @@ def twt_text(df):
     text = text.strip()
 
     return text
-
-
-# Re-export create_tweet from the centralized Twitter client.
-from utils.twitter_client import create_tweet  # noqa: F401
