@@ -1,0 +1,26 @@
+# Perfis grandes de notícia que o botão "📣 Perfis de notícia" procura em cada rascunho.
+# Mesmo formato de config/x_watchlist.txt: um @ por linha, # para comentários.
+#
+# Aqui os posts juntam dezenas de respostas em poucos minutos: a sua só aparece
+# se chegar cedo. Responda com o gráfico e um número que o post não trouxe, sem
+# entrar na briga política dos comentários.
+#
+# Seleção de 05/12/2026: perfis de notícia com mais de 70 mil seguidores cujos posts
+# sobre os indicadores do bot, de ago a dez/2026, tiveram mediana de 10 ou mais respostas.
+# Entre parênteses: seguidores, posts encontrados sobre os indicadores e mediana de respostas.
+
+g1              # g1 (14 mi, 24 posts, mediana 22)
+folha           # Folha de S.Paulo (8,2 mi, 41, mediana 14)
+NewsLiberdade   # SPACE LIBERDADE, notícias políticas; comentários polarizados (496 mil, 10, mediana 44)
+eixopolitico    # Eixo Político, notícias de política (385 mil, 14, mediana 60)
+republiqueBRA   # République, posts de política para a geração Z; comentários polarizados (108 mil, 20, mediana 12)
+EleicaoBr2026   # Pesquisas Eleições, pesquisas e notícias de eleição (84 mil, 30, mediana 19)
+AnaliseGeopol   # Análise Geopolítica, foco em Brasil e BRICS (80 mil, 21, mediana 23)
+analise2025     # Análise Política, se apresenta como de esquerda; comentários polarizados (73 mil, 10, mediana 113)
+
+# Medidos e abaixo do critério: CNNBrasil (18 posts, mediana 5), CNNEconomia (17, mediana 1),
+# Metropoles (11, mediana 2), JornalOGlobo (3, mediana 6), valoreconomico (5, mediana 1),
+# EstadaoEconomia (1, mediana 2). GTNewsOFICIAL tem mediana 14, mas só 5 mil seguidores.
+# choquei (9,4 mi) não postou sobre os indicadores desde ago/2026.
+# Ainda não medidos (o X limitou as buscas em 05/12/2026): VEJA, GloboNews, infomoney,
+# Poder360, revistaoeste, leiatheinvestor, exame, Estadao, brasil247.

@@ -13,6 +13,7 @@ import re
 from typing import Optional, Sequence
 from urllib.parse import quote
 
+from utils.engagement import engagement_rows
 from utils.firestore_logs import draft_id_for, record_draft, today_utc
 from utils.post_review import ReviewResult, review_post_text
 from utils.telegram_client import get_telegram_client
@@ -41,11 +42,15 @@ def render_draft_message(text: str, review: ReviewResult) -> str:
     parts.append(f"<pre>{html.escape(text)}</pre>")
     parts.append("")
     parts.append("✍️ Acrescente a sua leitura do dado (1–2 linhas) antes de postar.")
+    parts.append("💬 Achou um post sobre o dado? Responda a esta mensagem com o link e eu sugiro 3 respostas.")
     return "\n".join(parts)
 
 
-def draft_keyboard(draft_id: str, text: str) -> dict:
-    """Inline keyboard: open X's composer with the text, then confirm or discard."""
+def draft_keyboard(draft_id: str, text: str, extra_rows: Sequence[list[dict]] = ()) -> dict:
+    """
+    Inline keyboard: open X's composer with the text, then confirm or discard.
+    `extra_rows` (the X search links from utils.engagement) go last.
+    """
     return {
         "inline_keyboard": [
             [{"text": "Abrir no X", "url": X_COMPOSE_URL + quote(text, safe="")}],
@@ -53,6 +58,7 @@ def draft_keyboard(draft_id: str, text: str) -> dict:
                 {"text": "✅ Postei", "callback_data": f"posted:{draft_id}"},
                 {"text": "🗑 Descartar", "callback_data": f"discard:{draft_id}"},
             ],
+            *extra_rows,
         ]
     }
 
@@ -88,7 +94,7 @@ def deliver_draft(
     photo = tg.send_photo(image_buffer.getvalue(), filename=f"{_slug(indicator)}.jpg", caption=caption)
     message = tg.send_message(
         render_draft_message(text, review),
-        reply_markup=draft_keyboard(draft_id, text),
+        reply_markup=draft_keyboard(draft_id, text, engagement_rows(indicator, date)),
         reply_to_message_id=photo.get("message_id"),
     )
 

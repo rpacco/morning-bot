@@ -109,6 +109,10 @@ class TelegramClient:
             payload["reply_parameters"] = {"message_id": reply_to_message_id}
         return self._call("sendMessage", payload)
 
+    def send_chat_action(self, action: str = "typing") -> None:
+        """Shows "typing…" in the chat while a slow answer is prepared."""
+        self._call("sendChatAction", {"chat_id": self.chat_id, "action": action})
+
     # ----------------------------------------------------------- callbacks
     def answer_callback_query(self, callback_query_id: str, text: Optional[str] = None) -> None:
         payload: dict[str, Any] = {"callback_query_id": callback_query_id}
@@ -132,7 +136,8 @@ class TelegramClient:
             {
                 "url": url,
                 "secret_token": secret_token,
-                "allowed_updates": ["callback_query"],
+                # Buttons, and the post links sent for reply suggestions.
+                "allowed_updates": ["callback_query", "message"],
                 "drop_pending_updates": True,
             },
         )

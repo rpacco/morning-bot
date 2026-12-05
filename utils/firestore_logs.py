@@ -104,6 +104,22 @@ def is_already_posted(source: str, indicator: str, date: Optional[str] = None) -
     return doc.exists
 
 
+def get_drafts(date: Optional[str] = None, limit: int = 12) -> list[dict]:
+    """
+    The day's drafts (indicator, text, status), most recent first.
+
+    Used as context for the reply suggestions (utils.reply_suggestions).
+    """
+    date = date or today_utc()
+    docs = [doc.to_dict() for doc in _get_db().collection(_COLLECTION).where("date", "==", date).stream()]
+    docs.sort(key=lambda d: str(d.get("delivered_at") or ""), reverse=True)
+    return [
+        {"indicator": d.get("indicator", ""), "text": d.get("text", ""), "status": d.get("status", "")}
+        for d in docs[:limit]
+        if d.get("text")
+    ]
+
+
 def today_utc() -> str:
     """Today's date (UTC) as used in document ids."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")

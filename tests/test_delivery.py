@@ -92,3 +92,18 @@ def test_firestore_ids_never_contain_a_slash():
     assert "/" not in _doc_id("teste", "Teste 05/12 10:30", "2026-12-05")
     # names without a slash keep the same ID as before
     assert _doc_id("ibge", "Inflação: IPCA", "2026-12-05") == "2026-12-05_ibge_Inflação: IPCA"
+
+
+@patch("utils.engagement.load_watchlist", return_value=["conta_um"])
+@patch("utils.delivery.record_draft")
+def test_draft_ends_with_the_x_search_buttons(mock_record, mock_watchlist, tg):
+    deliver_draft("ibge", "Inflação: IPCA-15", "IPCA-15: +0.20%", io.BytesIO(b"x"), date="2026-12-05")
+
+    keyboard = tg.send_message.call_args.kwargs["reply_markup"]["inline_keyboard"]
+    assert keyboard[0][0]["text"] == "Abrir no X"
+    assert [row[0]["text"] for row in keyboard[2:]] == [
+        "🔥 Repercussão hoje",
+        "🔎 Contas da lista",
+        "📣 Perfis de notícia",
+    ]
+    assert all("since%3A2026-12-05" in row[0]["url"] for row in keyboard[2:])

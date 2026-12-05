@@ -10,7 +10,8 @@ main_run:
 
 telegram_webhook:
     Receives the "✅ Postei" / "🗑 Descartar" button presses from Telegram
-    and records them in Firestore.
+    and records them in Firestore, and answers links to posts on X with
+    reply suggestions (utils.reply_suggestions).
     Triggered by: Telegram (public HTTP trigger, protected by a secret token).
 """
 import json
@@ -99,7 +100,8 @@ def main_run(request):
 
 def telegram_webhook(request):
     """
-    Cloud Function HTTP handler for Telegram button presses.
+    Cloud Function HTTP handler for Telegram updates (button presses and
+    post links).
 
     Always answers 200 to authenticated requests, even when handling fails, so
     Telegram does not keep re-sending the same update; the button stays in place

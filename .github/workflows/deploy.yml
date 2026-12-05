@@ -43,9 +43,10 @@ jobs:
             --timeout=540s \
             --set-env-vars="DATASET_ID=${{ secrets.DATASET_ID }},PROJECT_ID=${{ secrets.PROJECT_ID }},TABLE_ID=${{ secrets.TABLE_ID }},LOG_EXECUTION_ID=${{ secrets.LOG_EXECUTION_ID }},TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }},TELEGRAM_CHAT_ID=${{ secrets.TELEGRAM_CHAT_ID }},FGV_USER=${{ secrets.FGV_USER }},FGV_PASSWORD=${{ secrets.FGV_PASSWORD }},GOOGLE_CLOUD_PROJECT=${{ secrets.PROJECT_ID }}"
 
-      # Receives the approval buttons pressed in Telegram. It must be public so
-      # Telegram can call it; every request is checked against
-      # TELEGRAM_WEBHOOK_SECRET (header X-Telegram-Bot-Api-Secret-Token).
+      # Receives the approval buttons pressed in Telegram and the post links
+      # sent for reply suggestions (which call OpenRouter's free models or the
+      # Claude API, hence the longer timeout). It must be public so Telegram can call it; every request is
+      # checked against TELEGRAM_WEBHOOK_SECRET (header X-Telegram-Bot-Api-Secret-Token).
       - name: Deploy Telegram webhook (2nd gen)
         run: |
           gcloud functions deploy m-tt-telegram \
@@ -59,5 +60,5 @@ jobs:
             --min-instances=0 \
             --max-instances=2 \
             --memory=512Mi \
-            --timeout=60s \
-            --set-env-vars="TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }},TELEGRAM_CHAT_ID=${{ secrets.TELEGRAM_CHAT_ID }},TELEGRAM_WEBHOOK_SECRET=${{ secrets.TELEGRAM_WEBHOOK_SECRET }},PROJECT_ID=${{ secrets.PROJECT_ID }},GOOGLE_CLOUD_PROJECT=${{ secrets.PROJECT_ID }}"
+            --timeout=120s \
+            --set-env-vars="TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }},TELEGRAM_CHAT_ID=${{ secrets.TELEGRAM_CHAT_ID }},TELEGRAM_WEBHOOK_SECRET=${{ secrets.TELEGRAM_WEBHOOK_SECRET }},OPENROUTER_API_KEY=${{ secrets.OPENROUTER_API_KEY }},ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }},PROJECT_ID=${{ secrets.PROJECT_ID }},GOOGLE_CLOUD_PROJECT=${{ secrets.PROJECT_ID }}"
