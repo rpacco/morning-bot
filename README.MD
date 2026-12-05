@@ -19,17 +19,21 @@ O caminho de um rascunho num dia normal, da coleta até o post:
 
 ```mermaid
 flowchart TD
-    sched["Cloud Scheduler<br/>a cada 20 min, 8h às 10h, dias úteis"] --> mtt["m-tt · coletores<br/>BCB, IBGE, FGV, ABICOM e SSP"]
-    mtt --> tg["Telegram · chat privado<br/>gráfico, texto e botões"]
+    sched["Cloud Scheduler<br/>a cada 5 min, 8h às 10h55, dias úteis"] --> mtt["m-tt · coletores<br/>BCB, IBGE, FGV, ABICOM e SSP"]
+    mtt --> tg["Telegram · chat privado<br/>gráfico, texto, botões e buscas no X"]
     mtt --> fs[("Firestore · tt-bot<br/>status de cada rascunho")]
-    tg --> x["Você posta no X<br/>com a sua leitura do dado"]
-    tg -- "webhook (✅ Postei / 🗑 Descartar)" --> hook["m-tt-telegram<br/>recebe o toque no botão"]
+    tg --> x["Você posta no X<br/>e responde quem comenta o dado"]
+    tg -- "webhook (botões e links de posts)" --> hook["m-tt-telegram<br/>registra o botão ou lê o post"]
     hook --> fs
+    hook -- "post e rascunhos do dia" --> llm["Modelos grátis do OpenRouter<br/>3 sugestões de resposta"]
+    llm -. "sugestões" .-> tg
 
     classDef gcp fill:#EEEDFE,stroke:#534AB7,color:#26215C
     classDef voce fill:#E1F5EE,stroke:#0F6E56,color:#04342C
+    classDef ext fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
     class sched,mtt,fs,hook gcp
     class tg,x voce
+    class llm ext
 ```
 
 O que a função `m-tt` faz com cada indicador:
