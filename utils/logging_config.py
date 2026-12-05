@@ -13,8 +13,7 @@ import logging
 import os
 
 try:
-    import google.cloud.logging
-    from google.cloud.logging.handlers import CloudLoggingHandler
+    from google.cloud.logging.handlers import StructuredLogHandler
     _GCP_LOGGING_AVAILABLE = True
 except ImportError:
     _GCP_LOGGING_AVAILABLE = False
@@ -24,8 +23,9 @@ def setup_cloud_logging(name: str = "morning-bot") -> logging.Logger:
     """
     Configure and return a logger that writes to Google Cloud Logging.
 
-    Falls back to standard stderr handler when running locally (no GCP credentials
-    or the google-cloud-logging package is unavailable).
+    On Cloud Run (GOOGLE_CLOUD_PROJECT set) it writes one JSON line per entry
+    to stdout, which Cloud Run ships to Cloud Logging with its severity and
+    fields. Falls back to a plain stderr handler when running locally.
     """
     logger = logging.getLogger(name)
     logger.setLevel(logging.INFO)
@@ -34,14 +34,19 @@ def setup_cloud_logging(name: str = "morning-bot") -> logging.Logger:
         # Already configured (e.g. called twice within the same process).
         return logger
 
-    if _GCP_LOGGING_AVAILABLE and os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCP_PROJECT"):
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCP_PROJECT")
+    if _GCP_LOGGING_AVAILABLE and project:
+        # Not CloudLoggingHandler: it opens a gRPC channel and a background
+        # thread, and main.py is imported before the Functions Framework
+        # server forks its worker. The worker then inherited a broken gRPC
+        # state and crashed at random on its first Firestore call
+        # ("Check failed: next_worker->state == KICKED", HTTP 503), losing
+        # one or more scheduled runs a day. Writing to stdout needs neither.
         try:
-            cloud_client = google.cloud.logging.Client()
-            handler = CloudLoggingHandler(cloud_client, name=name)
-            logger.addHandler(handler)
+            logger.addHandler(StructuredLogHandler(project_id=project))
             logger.info("Cloud Logging handler attached.")
             return logger
-        except Exception as exc:
+        except Exception:
             # Never let logging setup crash the bot.
             pass
 
