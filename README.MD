@@ -13,6 +13,77 @@ O perfil criado (@EconDataViz) é um projeto pessoal que visa fornecer dados e g
 * Integração contínua do código através do Github Actions, garantindo o deploy automático das atualizações.
 * Revisão automática de cada texto (valores `nan`, variáveis não preenchidas, tamanho) e envio para aprovação no Telegram.
 
+**Arquitetura**
+
+O caminho de um rascunho num dia normal, da coleta até o post:
+
+```mermaid
+flowchart TD
+    sched["Cloud Scheduler<br/>a cada 20 min, 8h às 10h, dias úteis"] --> mtt["m-tt · coletores<br/>BCB, IBGE, FGV, ABICOM e SSP"]
+    mtt --> tg["Telegram · chat privado<br/>gráfico, texto e botões"]
+    mtt --> fs[("Firestore · tt-bot<br/>status de cada rascunho")]
+    tg --> x["Você posta no X<br/>com a sua leitura do dado"]
+    tg -- "webhook (✅ Postei / 🗑 Descartar)" --> hook["m-tt-telegram<br/>recebe o toque no botão"]
+    hook --> fs
+
+    classDef gcp fill:#EEEDFE,stroke:#534AB7,color:#26215C
+    classDef voce fill:#E1F5EE,stroke:#0F6E56,color:#04342C
+    class sched,mtt,fs,hook gcp
+    class tg,x voce
+```
+
+O que a função `m-tt` faz com cada indicador:
+
+```mermaid
+flowchart LR
+    subgraph fontes["Fontes externas"]
+        direction LR
+        bcb["BCB<br/>SGS e agenda"]
+        ibge["IBGE<br/>calendário e SIDRA"]
+        fgv["FGV IBRE<br/>IGP-M e IGP-DI via SGS"]
+        abicom["ABICOM<br/>PPI, histórico no BigQuery"]
+        ssp["SSP-SP<br/>API de estatísticas"]
+        anfavea["ANFAVEA<br/>desligada desde dez/2026"]
+    end
+
+    subgraph etapas["Função m-tt, para cada indicador"]
+        direction TB
+        s1["Saiu algo hoje?<br/>calendário de cada fonte"] -- sim --> s2["Já foi entregue hoje?<br/>consulta ao Firestore"]
+        s2 -- não --> s3["Texto e gráfico<br/>pandas e matplotlib"]
+        s3 --> s4["Revisor automático<br/>valores nan, tamanho, lacunas"]
+        s4 --> s5["Envio para aprovação<br/>Telegram e Firestore pendente"]
+    end
+
+    fontes --> etapas
+
+    classDef fonte fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
+    classDef off fill:#F1EFE8,stroke:#888780,stroke-dasharray:4 3,color:#888780
+    classDef gcp fill:#EEEDFE,stroke:#534AB7,color:#26215C
+    class bcb,ibge,fgv,abicom,ssp fonte
+    class anfavea off
+    class s1,s2,s3,s4,s5 gcp
+    style fontes fill:transparent,stroke:#888780
+    style etapas fill:transparent,stroke:#534AB7
+```
+
+Como o código chega ao Google Cloud a cada push na `main`:
+
+```mermaid
+flowchart TD
+    push["Push na main<br/>repositório no GitHub"] --> actions["GitHub Actions<br/>roda o gcloud deploy"]
+    actions --> build["Cloud Build<br/>monta a imagem"]
+    build --> ar["Artifact Registry<br/>limpeza: mantém 1 versão, apaga após 3 dias"]
+    ar --> mtt["m-tt<br/>chamada pelo Scheduler"]
+    ar --> hook["m-tt-telegram<br/>chamada pelo Telegram"]
+    mtt --> logs["Cloud Logging<br/>logs das duas funções"]
+    hook --> logs
+
+    classDef github fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
+    classDef gcp fill:#EEEDFE,stroke:#534AB7,color:#26215C
+    class push,actions github
+    class build,ar,mtt,hook,logs gcp
+```
+
 **Publicação com aprovação manual (Telegram)**
 
 Nada é postado no X automaticamente. Para cada indicador divulgado, o bot manda para um chat privado no Telegram:
