@@ -9,6 +9,7 @@ import pytest
 import utils.reply_suggestions as rs
 from utils.reply_suggestions import (
     CLAUDE_MODEL,
+    EmbeddedPost,
     FREE_ROUTER,
     MAX_REPLY_CHARS,
     OEMBED_URL,
@@ -20,12 +21,17 @@ from utils.reply_suggestions import (
     ReplySuggestions,
     SuggestionError,
     Suggestions,
+    LINK_CHARS,
     build_prompt,
+    fetch_post,
     fetch_post_text,
     find_post_link,
+    is_own_post,
+    match_draft,
     note_without_link,
     openrouter_models,
-    parse_suggestions,
+    parse_answer,
+    related_post,
     render_suggestions,
     reply_url,
     suggest_replies,
@@ -37,7 +43,7 @@ LINK = PostLink("g1", "1865000000000000001")
 
 @pytest.fixture(autouse=True)
 def no_keys(monkeypatch):
-    for name in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_MODELS"):
+    for name in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_MODELS", "X_HANDLE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(rs, "_free_models_cache", (0.0, set()))
 
@@ -85,27 +91,73 @@ def test_fetch_post_text_reads_the_embed():
     assert text == "IPCA-15 sobe 0,20% em novembro\nAlimentos puxam a alta"
 
 
+def test_fetch_post_tells_whether_the_post_has_an_image():
+    with_chart = (
+        '<blockquote><p lang="pt">Taxas de Juros, referência 02/2026<br><br>Fonte: '
+        '<a href="https://x.com/BancoCentralBR">@BancoCentralBR</a> '
+        '<a href="https://t.co/wkMnNoDVJR">pic.twitter.com/wkMnNoDVJR</a></p>&mdash; EconDataViz</blockquote>'
+    )
+    post = fetch_post(LINK, http=_oembed_client(body={"html": with_chart}))
+    assert post == EmbeddedPost("Taxas de Juros, referência 02/2026\n\nFonte: @BancoCentralBR", has_media=True)
+
+    text_only = '<blockquote><p lang="pt">Só texto, sem gráfico</p>&mdash; EconDataViz</blockquote>'
+    assert fetch_post(LINK, http=_oembed_client(body={"html": text_only})).has_media is False
+
+
 def test_fetch_post_text_returns_none_when_the_post_cannot_be_read():
     assert fetch_post_text(LINK, http=_oembed_client(status=404)) is None
     assert fetch_post_text(LINK, http=_oembed_client(body={"html": "<div></div>"})) is None
 
 
-def test_prompt_carries_the_post_drafts_and_note():
-    drafts = [{"indicator": "Inflação: IPCA-15", "text": "IPCA-15 de novembro: +0,20%"}]
-    prompt = build_prompt("g1", "IPCA-15 sobe", drafts, note="foco em alimentos")
+OUR_PIB = {
+    "draft_id": "d-pib", "indicator": "Produto Interno Bruto- PIB", "date": "2026-12-02", "status": "posted",
+    "text": "PIB do 3º tri/2026: -0,4% frente ao 2º tri. Em 4 trimestres, +2,0%.",
+    "post_url": "https://x.com/EconDataViz/status/2129000000000000001",
+}
+OUR_IPCA = {
+    "draft_id": "d-ipca", "indicator": "Inflação: IPCA-15", "date": "2026-12-05", "status": "pending",
+    "text": "IPCA-15 de novembro: +0,20%",
+}
 
-    assert '<post autor="@g1">\nIPCA-15 sobe\n</post>' in prompt
-    assert '<rascunho indicador="Inflação: IPCA-15">\nIPCA-15 de novembro: +0,20%\n</rascunho>' in prompt
-    assert "<nota_do_usuario>\nfoco em alimentos\n</nota_do_usuario>" in prompt
-    assert "rascunho_escolhido" not in prompt
+
+def test_own_posts_are_recognised(monkeypatch):
+    assert is_own_post(PostLink("econdataviz", "1"))
+    assert not is_own_post(LINK)
+    monkeypatch.setenv("X_HANDLE", "outra_conta")
+    assert is_own_post(PostLink("Outra_Conta", "1"))
 
 
-def test_prompt_with_a_chosen_draft_and_without_drafts():
-    prompt = build_prompt("g1", "PIB cresce", [], chosen_draft="PIB do 3º tri: +0,4%")
-    assert "<rascunho_escolhido>\nPIB do 3º tri: +0,4%\n</rascunho_escolhido>" in prompt
-    assert "Baseie as respostas no rascunho escolhido." in prompt
+def test_match_draft_finds_the_draft_a_post_came_from():
+    drafts = [OUR_IPCA, OUR_PIB]
+    post = "PIB do 3º tri/2026: -0,4% frente ao 2º tri. Em 4 trimestres, +2,0%.\n\nA indústria puxou a queda."
+    assert match_draft(post, drafts) is OUR_PIB
+    assert match_draft("Bom dia! Hoje tem Copom.", drafts) is None
 
-    assert "<rascunhos_de_hoje>nenhum</rascunhos_de_hoje>" in build_prompt("g1", "PIB cresce", [])
+
+def test_prompt_lists_our_posts_with_their_situation():
+    prompt = build_prompt("g1", "Economia encolhe", [OUR_PIB, OUR_IPCA, dict(OUR_PIB, post_url=None)], note="foco")
+
+    assert '<post_original autor="@g1">\nEconomia encolhe\n</post_original>' in prompt
+    assert (
+        '<post_nosso id="p1" data="02/12/2026" indicador="Produto Interno Bruto- PIB" '
+        'situacao="publicado; o link vai junto na resposta">'
+    ) in prompt
+    assert 'id="p2" data="05/12/2026" indicador="Inflação: IPCA-15" situacao="rascunho ainda não publicado"' in prompt
+    assert 'id="p3" data="02/12/2026" indicador="Produto Interno Bruto- PIB" situacao="publicado, sem link registrado"' in prompt
+    assert "<nota_do_usuario>\nfoco\n</nota_do_usuario>" in prompt
+    assert "Em related_post, coloque o id" in prompt
+
+
+def test_prompt_with_a_chosen_post_and_without_posts():
+    assert 'Baseie as respostas no post p1 e preencha related_post com "p1".' in build_prompt(
+        "g1", "PIB cresce", [OUR_PIB], chosen=True
+    )
+    assert "<nossos_posts>nenhum nos últimos 7 dias</nossos_posts>" in build_prompt("g1", "PIB cresce", [])
+
+
+@pytest.mark.parametrize("answer, expected", [("p2", OUR_IPCA), ("2", OUR_IPCA), ("p1", OUR_PIB), ("", None), ("p9", None), ("nenhum", None)])
+def test_related_post(answer, expected):
+    assert related_post(answer, [OUR_PIB, OUR_IPCA]) is expected
 
 
 def _claude(parsed=None, stop_reason="end_turn"):
@@ -114,9 +166,10 @@ def _claude(parsed=None, stop_reason="end_turn"):
     return client
 
 
-def _suggestions(n=3):
+def _suggestions(n=3, related=""):
     return ReplySuggestions(
-        suggestions=[ReplySuggestion(angle=f"ângulo {i}", text=f"resposta {i}") for i in range(1, n + 1)]
+        related_post=related,
+        suggestions=[ReplySuggestion(angle=f"ângulo {i}", text=f"resposta {i}") for i in range(1, n + 1)],
     )
 
 
@@ -131,7 +184,18 @@ def test_suggest_replies_asks_claude_for_structured_output():
     assert kwargs["model"] == CLAUDE_MODEL
     assert kwargs["output_format"] is ReplySuggestions
     assert "@EconDataViz" in kwargs["system"]
-    assert kwargs["messages"][0]["content"].startswith('<post autor="@g1">')
+    assert kwargs["messages"][0]["content"].startswith('<post_original autor="@g1">')
+    assert result.related is None
+
+
+def test_the_model_picks_our_related_post():
+    result = suggest_replies("g1", "Economia encolhe", [OUR_IPCA, OUR_PIB], client=_claude(_suggestions(related="p2")))
+    assert result.related is OUR_PIB
+
+
+def test_a_chosen_post_is_kept_whatever_the_model_answers():
+    result = suggest_replies("g1", "x", [OUR_IPCA], chosen=True, client=_claude(_suggestions(related="")))
+    assert result.related is OUR_IPCA
 
 
 def test_suggest_replies_errors():
@@ -162,7 +226,9 @@ def _answer(content, model):
     return {"model": model, "choices": [{"message": {"role": "assistant", "content": content}}]}
 
 
-VALID = json.dumps({"suggestions": [{"angle": f"a{i}", "text": f"resposta {i}"} for i in (1, 2, 3)]})
+VALID = json.dumps(
+    {"related_post": "p1", "suggestions": [{"angle": f"a{i}", "text": f"resposta {i}"} for i in (1, 2, 3)]}
+)
 
 
 def _openrouter(replies, models_list=FREE_LIST):
@@ -214,7 +280,8 @@ def test_free_model_failure_moves_on_to_the_next(monkeypatch):
     assert [c["model"] for c in calls] == ["baidu/ernie-5.5-flash-preview:free", "google/gemma-4-31b-it:free"]
     assert calls[0]["response_format"]["type"] == "json_schema"
     assert "JSON" in calls[0]["messages"][0]["content"]
-    assert calls[0]["messages"][1]["content"].startswith('<post autor="@g1">')
+    assert calls[0]["messages"][1]["content"].startswith('<post_original autor="@g1">')
+    assert calls[0]["response_format"]["json_schema"]["schema"]["required"] == ["related_post", "suggestions"]
 
 
 def test_router_reports_the_model_it_picked(monkeypatch):
@@ -254,18 +321,20 @@ def test_when_every_free_model_fails_without_claude(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "content, count",
+    "content, count, related",
     [
-        (VALID, 3),
-        ("Claro! Aqui está:\n" + VALID + "\nEspero ter ajudado.", 3),
-        ('{"suggestions": [{"angle": "a", "text": "  "}]}', 0),
-        ('{"sugestoes": []}', 0),
-        ("{quebrado", 0),
-        (None, 0),
+        (VALID, 3, "p1"),
+        ("Claro! Aqui está:\n" + VALID + "\nEspero ter ajudado.", 3, "p1"),
+        ('{"suggestions": [{"angle": "a", "text": "um"}]}', 1, ""),  # related_post missing
+        ('{"suggestions": [{"angle": "a", "text": "  "}]}', 0, ""),
+        ('{"sugestoes": []}', 0, ""),
+        ("{quebrado", 0, ""),
+        (None, 0, ""),
     ],
 )
-def test_parse_suggestions_tolerates_text_around_the_json(content, count):
-    assert len(parse_suggestions(content)) == count
+def test_parse_answer_tolerates_text_around_the_json(content, count, related):
+    items, related_id = parse_answer(content)
+    assert (len(items), related_id) == (count, related)
 
 
 def test_unverified_figures():
@@ -279,6 +348,9 @@ def test_reply_url_opens_the_reply_composer():
     params = parse_qs(urlparse(url).query)
     assert url.startswith("https://x.com/intent/post?")
     assert params == {"in_reply_to": ["123"], "text": ["IPCA-15: +0,20% & alimentos"]}
+
+    quoted = parse_qs(urlparse(reply_url("123", "oi", OUR_PIB["post_url"])).query)
+    assert quoted["url"] == [OUR_PIB["post_url"]]
 
 
 def test_render_suggestions():
@@ -297,7 +369,8 @@ def test_render_suggestions():
     assert "<i>Modelo: google/gemma-4-31b-it:free</i>" in body
     assert "⚠️ Não achei" not in body
     assert "<pre>No acumulado em 12 meses, 4,5% &lt;alta&gt;</pre>" in body
-    assert f"({MAX_REPLY_CHARS + 1} caracteres ⚠️ passa do limite)" in body
+    assert f"({MAX_REPLY_CHARS + 1} caracteres ⚠️ passa de {MAX_REPLY_CHARS})" in body
+    assert "Nenhum post nosso dos últimos 7 dias" in body
     assert "(23 caracteres)" in body
 
     replies, post = keyboard["inline_keyboard"]
@@ -305,5 +378,26 @@ def test_render_suggestions():
     first = parse_qs(urlparse(replies[0]["url"]).query)
     assert first["in_reply_to"] == [LINK.post_id]
     assert first["text"] == ["No acumulado em 12 meses, 4,5% <alta>"]
+    assert "url" not in first  # no post of ours to quote
     assert post == [{"text": "Abrir o post", "url": LINK.url}]
     json.dumps(keyboard)  # serializable for the Bot API
+
+
+def test_render_quotes_our_linked_post():
+    limit = MAX_REPLY_CHARS - LINK_CHARS
+    items = [ReplySuggestion(angle="a", text="b" * (limit + 1))]
+
+    body, keyboard = render_suggestions(LINK, "x", Suggestions(items, "m", "p1", OUR_PIB))
+
+    assert f'citam o <a href="{OUR_PIB["post_url"]}">seu post</a> sobre <b>Produto Interno Bruto- PIB</b> de 02/12' in body
+    assert f"({limit + 1} caracteres ⚠️ passa de {limit})" in body
+    params = parse_qs(urlparse(keyboard["inline_keyboard"][0][0]["url"]).query)
+    assert params["url"] == [OUR_PIB["post_url"]]
+
+
+def test_render_asks_for_the_link_of_an_unlinked_post():
+    body, keyboard = render_suggestions(LINK, "x", Suggestions([ReplySuggestion(angle="a", text="b")], "m", "p1", OUR_IPCA))
+
+    assert "Baseado no rascunho <b>Inflação: IPCA-15</b> de 05/12" in body
+    assert "mande aqui o link dele" in body
+    assert "url" not in parse_qs(urlparse(keyboard["inline_keyboard"][0][0]["url"]).query)

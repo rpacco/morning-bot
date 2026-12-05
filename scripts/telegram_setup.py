@@ -115,6 +115,8 @@ def cmd_test_draft(_: argparse.Namespace) -> None:
 
 
 def cmd_suggest(args: argparse.Namespace) -> None:
+    from datetime import date
+
     from utils.reply_suggestions import SuggestionError, fetch_post_text, find_post_link, suggest_replies
 
     if args.modelo:
@@ -125,14 +127,29 @@ def cmd_suggest(args: argparse.Namespace) -> None:
     post_text = fetch_post_text(link) or args.texto
     if not post_text:
         sys.exit("Não consegui ler o post: passe o texto dele com --texto.")
+
+    # Our recent posts, as the webhook would read them from Firestore.
+    today = date.today().isoformat()
+    our_posts = []
+    for url in args.nosso_post or []:
+        own = find_post_link(url)
+        own_text = fetch_post_text(own) if own else None
+        if not own_text:
+            sys.exit(f"Não consegui ler o nosso post {url}.")
+        our_posts.append({"indicator": "post informado", "date": today, "status": "posted",
+                          "text": own_text, "post_url": own.url})
+    if args.rascunho:
+        our_posts.append({"indicator": "rascunho informado", "date": today, "status": "pending",
+                          "text": args.rascunho})
     try:
-        suggestions = suggest_replies(
-            link.handle, post_text, [], note=args.nota or "", chosen_draft=args.rascunho or ""
-        )
+        suggestions = suggest_replies(link.handle, post_text, our_posts, note=args.nota or "")
     except SuggestionError as exc:
         sys.exit(f"Sem sugestões: {exc}")
 
     print(f"Post de @{link.handle}:\n{post_text}\n")
+    related = suggestions.related
+    print(f"Nosso post relacionado: {related.get('post_url') or related.get('indicator')}\n" if related
+          else "Nenhum dos nossos posts trata do assunto.\n")
     for i, suggestion in enumerate(suggestions.items, start=1):
         print(f"{i} · {suggestion.angle} ({len(suggestion.text)} caracteres)\n{suggestion.text}\n")
     print(f"Modelo: {suggestions.model}")
@@ -152,7 +169,8 @@ def main() -> None:
     sub.add_parser("test-draft", help="Envia um rascunho de teste com os botões").set_defaults(func=cmd_test_draft)
     p = sub.add_parser("suggest", help="Mostra sugestões de resposta para um post do X, sem enviar nada")
     p.add_argument("link", help="Link do post no X")
-    p.add_argument("--rascunho", help="Texto de um rascunho com os números a usar")
+    p.add_argument("--nosso-post", action="append", help="Link de um post nosso recente (pode repetir)")
+    p.add_argument("--rascunho", help="Texto de um rascunho ainda não publicado")
     p.add_argument("--nota", help="Nota para o Claude, como o ângulo desejado")
     p.add_argument("--texto", help="Texto do post, se o embed do X não conseguir lê-lo")
     p.add_argument("--modelo", help="Modelo do OpenRouter a usar, para comparar (ex.: google/gemma-4-31b-it:free)")

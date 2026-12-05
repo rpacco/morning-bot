@@ -42,7 +42,10 @@ def render_draft_message(text: str, review: ReviewResult) -> str:
     parts.append(f"<pre>{html.escape(text)}</pre>")
     parts.append("")
     parts.append("✍️ Acrescente a sua leitura do dado (1–2 linhas) antes de postar.")
-    parts.append("💬 Achou um post sobre o dado? Responda a esta mensagem com o link e eu sugiro 3 respostas.")
+    parts.append(
+        "🔗 Poste com o gráfico e depois mande aqui o link do seu post: ele é citado nas respostas "
+        "sugeridas para posts de outras contas sobre o mesmo dado."
+    )
     return "\n".join(parts)
 
 

@@ -1,9 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-from utils.reply_suggestions import PostLink, ReplySuggestion, Suggestions
+from utils.firestore_logs import today_utc
+from utils.reply_suggestions import EmbeddedPost, PostLink, ReplySuggestion, Suggestions
 from utils.telegram_webhook import HELP_TEXT, handle_update, verify_secret
 
 NOW = datetime(2026, 12, 5, 9, 30)
@@ -126,7 +127,19 @@ def test_discarded_drops_the_x_search_buttons(tg):
 # ---------------------------------------------------------- reply suggestions
 
 POST = "https://x.com/g1/status/1865000000000000001?s=46"
-DRAFTS = [{"indicator": "Inflação: IPCA-15", "text": "IPCA-15: +0,20%", "status": "posted"}]
+OWN = "https://x.com/EconDataViz/status/2129000000000000009?s=20"
+TODAY = today_utc()
+OLD = (date.fromisoformat(TODAY) - timedelta(days=3)).isoformat()
+
+PIB = {"draft_id": "d-pib", "indicator": "Produto Interno Bruto- PIB", "date": OLD, "status": "posted",
+       "text": "PIB do 3º tri: -0,4% frente ao 2º tri", "post_url": None, "telegram_message_id": 30}
+IPCA = {"draft_id": "d-ipca", "indicator": "Inflação: IPCA-15", "date": TODAY, "status": "pending",
+        "text": "IPCA-15 de novembro: +0,20% no mês", "post_url": None, "telegram_message_id": 40}
+LINKED = {"draft_id": "d-ibc", "indicator": "IBC-Br", "date": OLD, "status": "posted",
+          "text": "IBC-Br de setembro: +0,1%", "post_url": "https://x.com/EconDataViz/status/1", "telegram_message_id": 20}
+DISCARDED = dict(IPCA, draft_id="d-x", status="discarded", telegram_message_id=50)
+OLD_PENDING = dict(IPCA, draft_id="d-y", date=OLD, telegram_message_id=60)
+RECENT = [IPCA, PIB, LINKED, DISCARDED, OLD_PENDING]
 
 
 def _message(text, chat_id=42, reply_to=None):
@@ -136,26 +149,31 @@ def _message(text, chat_id=42, reply_to=None):
     return {"update_id": 5, "message": message}
 
 
-def _deps(post_text="IPCA-15 sobe 0,20%", suggestions=None, error=None):
+def _deps(post_text="Economia encolhe 0,4%", suggestions=None, error=None, own=None):
     suggest = MagicMock(
         return_value=suggestions
         or Suggestions([ReplySuggestion(angle=f"ângulo {i}", text=f"resposta {i}") for i in (1, 2, 3)], "m:free"),
         side_effect=error,
     )
     return {
-        "load_drafts": MagicMock(return_value=DRAFTS),
+        "load_recent": MagicMock(return_value=RECENT),
         "fetch_post": MagicMock(return_value=post_text),
         "suggest": suggest,
+        "save_link": MagicMock(return_value={"status": "pending"}),
+        "set_status": MagicMock(return_value={"status": "pending"}),
+        "read_own_post": MagicMock(return_value=own),
     }
 
 
-def test_post_link_gets_three_reply_suggestions(tg):
+def test_post_link_gets_suggestions_built_on_our_recent_posts(tg):
     deps = _deps()
 
     assert handle_update(_message(POST), tg=tg, **deps) == "suggested"
 
     deps["fetch_post"].assert_called_once_with(PostLink("g1", "1865000000000000001"))
-    deps["suggest"].assert_called_once_with("g1", "IPCA-15 sobe 0,20%", DRAFTS, note="", chosen_draft="")
+    # Posted ones and today's pending draft, linked posts first; no discarded or stale drafts.
+    deps["suggest"].assert_called_once_with("g1", "Economia encolhe 0,4%", [LINKED, IPCA, PIB], note="", chosen=False)
+    deps["save_link"].assert_not_called()
     tg.send_chat_action.assert_called_once_with("typing")
     body = tg.send_message.call_args.args[0]
     kwargs = tg.send_message.call_args.kwargs
@@ -165,22 +183,37 @@ def test_post_link_gets_three_reply_suggestions(tg):
     assert len(kwargs["reply_markup"]["inline_keyboard"][0]) == 3
 
 
-def test_link_sent_as_a_reply_to_a_draft_uses_that_draft_and_the_note(tg):
+@pytest.mark.parametrize(
+    "reply_to",
+    [
+        {"message_id": 30, "text": "Texto para o X: PIB do 3º tri ..."},  # the draft's text message
+        {"message_id": 29, "caption": "📊 IBGE · Produto Interno Bruto- PIB"},  # its chart
+    ],
+)
+def test_link_sent_as_a_reply_to_a_draft_uses_that_draft_and_the_note(tg, reply_to):
     deps = _deps()
-    update = _message(f"foco em alimentos {POST}", reply_to={"message_id": 3, "text": "Texto para o X: PIB +0,4%"})
 
-    handle_update(update, tg=tg, **deps)
+    handle_update(_message(f"foco no consumo {POST}", reply_to=reply_to), tg=tg, **deps)
 
-    deps["suggest"].assert_called_once_with(
-        "g1", "IPCA-15 sobe 0,20%", DRAFTS, note="foco em alimentos", chosen_draft="Texto para o X: PIB +0,4%"
-    )
+    deps["suggest"].assert_called_once_with("g1", "Economia encolhe 0,4%", [PIB], note="foco no consumo", chosen=True)
+
+
+def test_reply_to_an_unknown_message_uses_its_text(tg):
+    deps = _deps()
+
+    handle_update(_message(POST, reply_to={"message_id": 99, "text": "PIB +0,4%"}), tg=tg, **deps)
+
+    our_posts = deps["suggest"].call_args.args[2]
+    assert our_posts == [{"indicator": "rascunho respondido", "status": "pending", "text": "PIB +0,4%"}]
+    assert deps["suggest"].call_args.kwargs["chosen"] is True
 
 
 def test_unreadable_post_falls_back_to_the_pasted_text(tg):
     deps = _deps(post_text=None)
 
     assert handle_update(_message(f"{POST} IPCA-15 desacelera para 0,20%"), tg=tg, **deps) == "suggested"
-    deps["suggest"].assert_called_once_with("g1", "IPCA-15 desacelera para 0,20%", DRAFTS, note="", chosen_draft="")
+    assert deps["suggest"].call_args.args[:2] == ("g1", "IPCA-15 desacelera para 0,20%")
+    assert deps["suggest"].call_args.kwargs["note"] == ""
 
 
 def test_unreadable_post_without_pasted_text(tg):
@@ -192,10 +225,10 @@ def test_unreadable_post_without_pasted_text(tg):
 
 
 def test_suggestion_failure_is_reported_in_the_chat(tg):
-    deps = _deps(error=RuntimeError("falta configurar ANTHROPIC_API_KEY"))
+    deps = _deps(error=RuntimeError("falta configurar OPENROUTER_API_KEY"))
 
     assert handle_update(_message(POST), tg=tg, **deps) == "suggestion_failed"
-    assert "falta configurar ANTHROPIC_API_KEY" in tg.send_message.call_args.args[0]
+    assert "falta configurar OPENROUTER_API_KEY" in tg.send_message.call_args.args[0]
 
 
 def test_message_without_link_gets_the_help_text(tg):
@@ -214,11 +247,72 @@ def test_message_from_other_chat_is_ignored(tg):
     deps["fetch_post"].assert_not_called()
 
 
-def test_figures_missing_from_the_drafts_are_flagged(tg):
+def test_figures_missing_from_our_posts_are_flagged(tg):
     made_up = Suggestions([ReplySuggestion(angle="a", text="IPCA-15 de 0,20%, em 12 meses 9,9%")], "m:free")
 
     handle_update(_message(POST), tg=tg, **_deps(suggestions=made_up))
 
     body = tg.send_message.call_args.args[0]
-    assert "⚠️ Não achei nos rascunhos nem no post: 9,9%" in body
+    assert "⚠️ Não achei nos nossos posts nem no post original: 9,9%" in body
     assert "0,20" not in body.split("Não achei")[1]
+
+
+# ------------------------------------------------------------ our own posts
+
+IPCA_POST = EmbeddedPost("IPCA-15 de novembro: +0,20% no mês\n\nAlimentos aliviaram.", has_media=True)
+OWN_URL = "https://x.com/EconDataViz/status/2129000000000000009"
+
+
+def test_link_to_our_post_with_the_chart_is_stored_on_the_matching_draft(tg):
+    deps = _deps(own=IPCA_POST)
+
+    assert handle_update(_message(OWN), tg=tg, **deps, now=NOW) == "own_post_registered"
+
+    deps["read_own_post"].assert_called_once_with(PostLink("EconDataViz", "2129000000000000009"))
+    deps["save_link"].assert_called_once_with("d-ipca", OWN_URL)
+    deps["set_status"].assert_not_called()
+    deps["suggest"].assert_not_called()
+    chat_id, message_id, markup = tg.edit_reply_markup.call_args.args
+    assert (chat_id, message_id) == ("42", 40)
+    rows = markup["inline_keyboard"]
+    assert rows[0][0]["text"] == "✅ Postado · 05/12 09:30"
+    assert rows[1][0]["text"] == "🔥 Repercussão hoje"
+    assert "Post registrado no rascunho <b>Inflação: IPCA-15</b>" in tg.send_message.call_args.args[0]
+
+
+def test_our_post_without_an_image_is_marked_posted_but_not_kept_for_quoting(tg):
+    deps = _deps(own=EmbeddedPost(IPCA_POST.text, has_media=False))
+
+    assert handle_update(_message(OWN), tg=tg, **deps, now=NOW) == "own_post_without_chart"
+
+    deps["save_link"].assert_not_called()
+    deps["set_status"].assert_called_once_with("d-ipca", "posted")
+    assert tg.edit_reply_markup.call_args.args[2]["inline_keyboard"][0][0]["text"] == "✅ Postado · 05/12 09:30"
+    assert "Esse post não tem imagem" in tg.send_message.call_args.args[0]
+
+
+def test_link_to_our_post_sent_as_a_reply_to_its_draft(tg):
+    deps = _deps(own=EmbeddedPost("texto editado à mão", has_media=True))
+
+    update = _message(OWN, reply_to={"message_id": 30, "text": "Texto para o X: ..."})
+    assert handle_update(update, tg=tg, **deps, now=NOW) == "own_post_registered"
+
+    deps["save_link"].assert_called_once_with("d-pib", OWN_URL)
+
+
+def test_link_to_our_post_without_a_matching_draft(tg):
+    deps = _deps(own=EmbeddedPost("Bom dia! Hoje tem Copom.", has_media=True))
+
+    assert handle_update(_message(OWN), tg=tg, **deps) == "own_post_unmatched"
+    deps["save_link"].assert_not_called()
+    tg.edit_reply_markup.assert_not_called()
+    assert "Não achei o rascunho desse post" in tg.send_message.call_args.args[0]
+
+
+def test_our_post_that_cannot_be_read(tg):
+    deps = _deps(own=None)
+
+    assert handle_update(_message(OWN), tg=tg, **deps) == "own_post_unreadable"
+    deps["load_recent"].assert_not_called()
+    deps["save_link"].assert_not_called()
+    assert "Não consegui abrir o seu post" in tg.send_message.call_args.args[0]
