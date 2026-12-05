@@ -9,6 +9,7 @@ Run from the repository root:
     python -m scripts.telegram_setup set-webhook URL # point button presses to the deployed function
     python -m scripts.telegram_setup webhook-info    # check the webhook status / last error
     python -m scripts.telegram_setup test-draft      # send a sample draft with the approval buttons
+    python -m scripts.telegram_setup suggest LINK    # print reply suggestions for a post (needs OPENROUTER_API_KEY or ANTHROPIC_API_KEY)
 
 Reads TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and TELEGRAM_WEBHOOK_SECRET from the
 environment or from the .env file at the repository root (gitignored).
@@ -113,6 +114,30 @@ def cmd_test_draft(_: argparse.Namespace) -> None:
     print("Se nada acontecer, rode webhook-info para ver o último erro.")
 
 
+def cmd_suggest(args: argparse.Namespace) -> None:
+    from utils.reply_suggestions import SuggestionError, fetch_post_text, find_post_link, suggest_replies
+
+    if args.modelo:
+        os.environ["OPENROUTER_MODELS"] = args.modelo
+    link = find_post_link(args.link)
+    if link is None:
+        sys.exit("Isso não é um link de post do X.")
+    post_text = fetch_post_text(link) or args.texto
+    if not post_text:
+        sys.exit("Não consegui ler o post: passe o texto dele com --texto.")
+    try:
+        suggestions = suggest_replies(
+            link.handle, post_text, [], note=args.nota or "", chosen_draft=args.rascunho or ""
+        )
+    except SuggestionError as exc:
+        sys.exit(f"Sem sugestões: {exc}")
+
+    print(f"Post de @{link.handle}:\n{post_text}\n")
+    for i, suggestion in enumerate(suggestions.items, start=1):
+        print(f"{i} · {suggestion.angle} ({len(suggestion.text)} caracteres)\n{suggestion.text}\n")
+    print(f"Modelo: {suggestions.model}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Configuração do bot de aprovação no Telegram.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -125,6 +150,13 @@ def main() -> None:
     sub.add_parser("delete-webhook", help="Remove o webhook").set_defaults(func=cmd_delete_webhook)
     sub.add_parser("webhook-info", help="Mostra o status do webhook").set_defaults(func=cmd_webhook_info)
     sub.add_parser("test-draft", help="Envia um rascunho de teste com os botões").set_defaults(func=cmd_test_draft)
+    p = sub.add_parser("suggest", help="Mostra sugestões de resposta para um post do X, sem enviar nada")
+    p.add_argument("link", help="Link do post no X")
+    p.add_argument("--rascunho", help="Texto de um rascunho com os números a usar")
+    p.add_argument("--nota", help="Nota para o Claude, como o ângulo desejado")
+    p.add_argument("--texto", help="Texto do post, se o embed do X não conseguir lê-lo")
+    p.add_argument("--modelo", help="Modelo do OpenRouter a usar, para comparar (ex.: google/gemma-4-31b-it:free)")
+    p.set_defaults(func=cmd_suggest)
     args = parser.parse_args()
     try:
         args.func(args)

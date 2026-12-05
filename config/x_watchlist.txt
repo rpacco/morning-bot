@@ -1,0 +1,32 @@
+# Contas do X que o botão "🔎 Contas da lista" procura em cada rascunho.
+# Um @ por linha, com ou sem "@". Linhas em branco e o que vem depois de # são ignorados.
+# Prefira contas que comentam as divulgações e respondem quem comenta com elas.
+# Com mais de ~15 contas, a busca é dividida em vários botões (até 4).
+#
+# Seleção de 05/12/2026: pessoas (não veículos nem instituições) cujos posts sobre
+# os indicadores do bot, de ago a dez/2026, tiveram mediana de 10 ou mais respostas.
+# Entre parênteses: posts encontrados sobre os indicadores e mediana de respostas.
+
+rvitoria        # Rafaela Vitoria, economista-chefe do Inter; comenta IPCA, IPCA-15, PIB e serviços (14 posts, mediana 23)
+JHdaFonseca     # JH Fonseca, economista; IPCA-15, produção industrial, IBC-Br, PIB; tom sensacionalista, avisa na bio (21, mediana 16)
+cckeleti        # Christian C. Keleti, gestor; IPCA-15 e produção industrial contra o esperado (5, mediana 14)
+PMorceiro       # Paulo Morceiro, pesquisador FEA-USP; indústria (7, mediana 13)
+helocruz        # Helô Cruz, CFA; PIB, poucos posts sobre indicadores (2, mediana 20)
+FelipeTadewald  # Felipe Tadewald, sócio da Suno; inflação, combustíveis, defasagem (49, mediana 21)
+mendlowicz      # Economista Sincero; IPCA e juros reais, foco em investimento (10, mediana 59)
+ManfroiRenato   # cansera ok, analista e trader; PIB e IPCA, tom opinativo (32, mediana 15)
+EconomiaXavier  # Gabriel Xavier, economista; PIB e projeções (24, mediana 10)
+
+# Do FInfluence 11ª edição (ANBIMA, nov/2026), com o mesmo critério. O relatório não traz
+# os @: cada um foi achado pelo nome na busca de pessoas do X.
+ZattarRafael    # Rafael Zattar; top 5 do X no FInfluence; IPCA e juros reais (27, mediana 22)
+fernandoulrich  # Fernando Ulrich, economista; 1º do X no FInfluence; inflação e política monetária (13, mediana 20)
+Tiagogreis      # Tiago Guitián Reis, CFG/CGA/CGE; top 5 do X e 4º geral no FInfluence (16, mediana 20)
+cafecomferri    # Rafael Ferri (Café com Ferri); 3º geral no FInfluence; poucos posts sobre indicadores (2, mediana 33)
+
+# Do FInfluence, abaixo do critério: rbreia (41, mediana 2), Ricamconsult (8, mediana 4),
+# paulogala (132, mediana 2), TopGrafx (2, mediana 1); eduardofeldberg e PeriniBruno não
+# postaram sobre os indicadores desde jun/2026. Hermann Greb e Thiago Nigro: sem perfil achado.
+
+# No limite (mediana 9), fora por enquanto:
+# jcaetanoleite  # Dandi no Consignado, economista; PIB e política fiscal (29, mediana 9, 14 posts com 10+)

@@ -19,17 +19,21 @@ O caminho de um rascunho num dia normal, da coleta até o post:
 
 ```mermaid
 flowchart TD
-    sched["Cloud Scheduler<br/>a cada 20 min, 8h às 10h, dias úteis"] --> mtt["m-tt · coletores<br/>BCB, IBGE, FGV, ABICOM e SSP"]
-    mtt --> tg["Telegram · chat privado<br/>gráfico, texto e botões"]
+    sched["Cloud Scheduler<br/>a cada 5 min, 8h às 10h55, dias úteis"] --> mtt["m-tt · coletores<br/>BCB, IBGE, FGV, ABICOM e SSP"]
+    mtt --> tg["Telegram · chat privado<br/>gráfico, texto, botões e buscas no X"]
     mtt --> fs[("Firestore · tt-bot<br/>status de cada rascunho")]
-    tg --> x["Você posta no X<br/>com a sua leitura do dado"]
-    tg -- "webhook (✅ Postei / 🗑 Descartar)" --> hook["m-tt-telegram<br/>recebe o toque no botão"]
+    tg --> x["Você posta no X<br/>e responde quem comenta o dado"]
+    tg -- "webhook (botões e links de posts)" --> hook["m-tt-telegram<br/>registra o botão ou lê o post"]
     hook --> fs
+    hook -- "post e rascunhos do dia" --> llm["Modelos grátis do OpenRouter<br/>3 sugestões de resposta"]
+    llm -. "sugestões" .-> tg
 
     classDef gcp fill:#EEEDFE,stroke:#534AB7,color:#26215C
     classDef voce fill:#E1F5EE,stroke:#0F6E56,color:#04342C
+    classDef ext fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
     class sched,mtt,fs,hook gcp
     class tg,x voce
+    class llm ext
 ```
 
 O que a função `m-tt` faz com cada indicador:
@@ -90,20 +94,31 @@ Nada é postado no X automaticamente. Para cada indicador divulgado, o bot manda
 
 1. o gráfico;
 2. o texto pronto para copiar, com os avisos do revisor no topo;
-3. os botões **Abrir no X** (abre o editor do X com o texto), **✅ Postei** e **🗑 Descartar**.
+3. os botões **Abrir no X** (abre o editor do X com o texto), **✅ Postei** e **🗑 Descartar**;
+4. os botões de busca no X, para achar quem está comentando o mesmo dado:
+   * **🔥 Repercussão hoje**: os posts em português mais relevantes sobre o indicador desde o dia do rascunho, de qualquer conta;
+   * **🔎 Contas da lista**: os posts mais recentes sobre o indicador feitos pelas contas de [`config/x_watchlist.txt`](config/x_watchlist.txt) (pessoas que comentam os indicadores), um @ por linha. Com uma lista longa, a busca é dividida em até 4 botões;
+   * **📣 Perfis de notícia**: o mesmo para os perfis grandes de notícia de [`config/x_watchlist_noticias.txt`](config/x_watchlist_noticias.txt). Esses posts juntam dezenas de respostas em minutos, então só vale responder logo depois da publicação.
 
-Você acrescenta a sua leitura do dado, posta pelo app do X e toca em **✅ Postei**. O status (`pending`, `posted`, `discarded`) fica na coleção `posts` do Firestore, e um indicador entregue não é reenviado no mesmo dia.
+**Sugestões de resposta.** Achou um post para responder? Mande o link dele no chat do bot, ou compartilhe o post pelo app do X com o chat. O bot lê o post pelo embed público do X e pede a um modelo de linguagem 3 respostas com ângulos diferentes: o número que faltou, o contexto e uma leitura curta. As respostas usam os números dos rascunhos do dia. Mandar o link como resposta à mensagem de um rascunho faz as sugestões usarem esse rascunho, e um texto junto com o link vira uma nota para o modelo (por exemplo, "foco em serviços"). Cada sugestão vem com um botão **✍️ Responder** que abre o X já respondendo ao post, com o texto preenchido para editar. Confira os números e anexe o gráfico antes de postar: a mensagem marca com ⚠️ os números que não aparecem nos rascunhos nem no post e diz qual modelo escreveu as sugestões. Se o post for privado ou o embed falhar, mande o link com o texto do post colado junto.
+
+Os modelos, em ordem (lista em [`utils/reply_suggestions.py`](utils/reply_suggestions.py)):
+
+1. **Modelos grátis do [OpenRouter](https://openrouter.ai)**, com `OPENROUTER_API_KEY`: primeiro os de uso geral da lista `PREFERRED_FREE_MODELS` que ainda estiverem grátis, depois o roteador `openrouter/free`, que escolhe ao acaso um modelo grátis disponível. Se um falha ou responde fora do formato, vai para o próximo. Uma conta sem créditos comprados pode fazer 50 pedidos por dia aos modelos grátis (20 por minuto). Os provedores desses modelos podem guardar ou usar os textos para treino, o que aqui não é problema: só vão o post, que é público, e os rascunhos. Para trocar a lista sem mexer no código, defina `OPENROUTER_MODELS` com os ids separados por vírgula.
+2. **Claude** (pago), com `ANTHROPIC_API_KEY`: usado sozinho, ou quando todos os modelos grátis falham.
+
+Você acrescenta a sua leitura do dado, posta pelo app do X e toca em **✅ Postei**. O status (`pending`, `posted`, `discarded`) fica na coleção `posts` do Firestore, e um indicador entregue não é reenviado no mesmo dia. Depois de **✅ Postei** os botões de busca continuam na mensagem: responda à mão os posts que encontrar, de preferência com o gráfico e um dado que o post não trouxe. As regras do X proíbem respostas automáticas a posts achados por busca, por isso o bot só abre a busca.
 
 Configuração (uma vez):
 
 1. Crie o bot com o [@BotFather](https://t.me/BotFather) (`/newbot`) e guarde o token. Abra o bot e mande `/start`.
 2. Coloque `TELEGRAM_BOT_TOKEN=<token>` no `.env` (ignorado pelo git; o script de setup lê esse arquivo). Rode `python -m scripts.telegram_setup chat-id` e acrescente `TELEGRAM_CHAT_ID=<id>`; rode `python -m scripts.telegram_setup secret` e acrescente `TELEGRAM_WEBHOOK_SECRET=<valor>`. Confira com `python -m scripts.telegram_setup ping`.
-3. Cadastre os três valores nos secrets do GitHub (Settings → Secrets and variables → Actions) **antes** do deploy: sem eles as funções sobem com as variáveis vazias.
+3. Cadastre os três valores nos secrets do GitHub (Settings → Secrets and variables → Actions) **antes** do deploy: sem eles as funções sobem com as variáveis vazias. Para as sugestões de resposta, cadastre também `OPENROUTER_API_KEY` (chave grátis criada em [openrouter.ai](https://openrouter.ai)) e, se quiser o Claude como alternativa paga, `ANTHROPIC_API_KEY` (criada em [platform.claude.com](https://platform.claude.com)). Sem nenhuma das duas, o bot responde aos links avisando que falta a chave.
 4. Faça o deploy (push na `main`). O workflow publica duas funções: `m-tt` (coletores) e `m-tt-telegram` (botões).
-5. Aponte os botões para a função: `python -m scripts.telegram_setup set-webhook "$(gcloud functions describe m-tt-telegram --gen2 --region=us-central1 --format='value(serviceConfig.uri)')"` e confira com `webhook-info`.
+5. Aponte os botões para a função: `python -m scripts.telegram_setup set-webhook "$(gcloud functions describe m-tt-telegram --gen2 --region=us-central1 --format='value(serviceConfig.uri)')"` e confira com `webhook-info`. Rode de novo depois de atualizar o bot para receber as mensagens com links (o webhook passou a pedir `message` além de `callback_query`).
 6. Teste o ciclo completo com `python -m scripts.telegram_setup test-draft` (precisa de `GOOGLE_APPLICATION_CREDENTIALS=gcp-credentials.json` no `.env`, porque grava no Firestore): toque em **✅ Postei** e o botão deve virar "✅ Postado · …".
 
-Para testar um coletor sem enviar nada: `python -m src.run_bcb --dry-run` (também `run_ibge`, `run_ssp`).
+Para testar um coletor sem enviar nada: `python -m src.run_bcb --dry-run` (também `run_ibge`, `run_ssp`). Para testar as sugestões de resposta no terminal, com `OPENROUTER_API_KEY` (ou `ANTHROPIC_API_KEY`) no `.env`: `python -m scripts.telegram_setup suggest <link do post> --rascunho "<texto do rascunho>"`. Acrescente `--modelo <id>` para comparar um modelo grátis específico.
 
 **Fontes**
 
@@ -132,7 +147,7 @@ Para testar um coletor sem enviar nada: `python -m src.run_bcb --dry-run` (tamb�
 Este repositório contém o código-fonte do bot. Você pode encontrar os seguintes diretórios e arquivos:
 
 * `src`: contém os scripts de coleta/tratamento/postagem dos indicadores
-* `utils`: contém scripts que tratam dos logs/banco de dados, a revisão dos textos e a entrega/aprovação via Telegram.
+* `utils`: contém scripts que tratam dos logs/banco de dados, a revisão dos textos, a entrega/aprovação via Telegram, os botões de busca no X e as sugestões de resposta.
 * `scripts`: utilitários de configuração do bot do Telegram.
 * `main.py`: script principal que contem a função para deployment no GCP.
 * `.github`: contém workflow file para automatização do deployment
