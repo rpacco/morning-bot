@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - main
+    # A push that only changes documentation does not redeploy the functions.
+    # GitHub path filters are case-sensitive, hence both extensions (README.MD).
+    paths-ignore:
+      - '**.md'
+      - '**.MD'
 
 jobs:
   deploy:
