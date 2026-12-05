@@ -1,83 +1,90 @@
-import pytest
-from unittest.mock import patch, MagicMock
-import pandas as pd
-from datetime import datetime
 import logging
+from datetime import datetime
+from unittest.mock import MagicMock, patch
 
-from src.ibge.ibge_sched import run_crawler
+import pandas as pd
+import pytest
 
-MOCK_HTML = """
-<ul class="agenda--lista">
-    <li>
-        <div class="agenda--lista__evento">Indicador Teste - Período de referência</div>
-        <div class="agenda--lista__data">10/04/2026</div>
-        <p class="metadados metadados--agenda">Referência: 03/2026</p>
-    </li>
-</ul>
-"""
+from src.ibge.ibge_sched import CALENDAR_API, run_crawler
+
+
+def _item(titulo, divulgacao, ano_ini, mes_ini, ano_fim=0, mes_fim=0):
+    return {
+        "titulo": titulo,
+        "data_divulgacao": f"{divulgacao} 12:00:00",
+        "tipo_id": 1,
+        "ano_referencia_inicio": ano_ini,
+        "mes_referencia_inicio": mes_ini,
+        "ano_referencia_fim": ano_fim,
+        "mes_referencia_fim": mes_fim,
+    }
+
+
+API_ITEMS = [
+    _item("Índice Nacional de Preços ao Consumidor Amplo", "11/12/2026", 2026, 11),
+    _item("Índice Nacional de Preços ao Consumidor", "11/12/2026", 2026, 11),  # INPC: not catalogued
+    _item("Sistema de Contas Nacionais Trimestrais", "11/12/2026", 2026, 7, 2026, 9),  # not catalogued
+]
+
 
 @pytest.fixture
 def test_logger():
     return logging.getLogger("test_logger")
 
-@patch('src.ibge.ibge_sched.datetime')
-@patch('src.ibge.ibge_sched.pd.read_csv')
-@patch('src.ibge.ibge_sched.httpx.Client')
-def test_ibge_scheduler_with_data(mock_httpx_client, mock_read_csv, mock_datetime, test_logger):
-    # Mock date
-    mock_datetime.today.return_value = datetime(2026, 4, 10)
 
-    # Mock HTTP response
-    mock_response = MagicMock()
-    mock_response.text = MOCK_HTML
-    # Ensure raise_for_status() does nothing
-    mock_response.raise_for_status.return_value = None 
-    
-    mock_client_instance = MagicMock()
-    mock_client_instance.get.return_value = mock_response
-    mock_client_instance.__enter__.return_value = mock_client_instance
-    mock_httpx_client.return_value = mock_client_instance
+@pytest.fixture
+def http():
+    """Replace httpx.Client in the scheduler; yields the client instance."""
+    with patch("src.ibge.ibge_sched.httpx.Client") as client_cls:
+        client = MagicMock()
+        client.__enter__.return_value = client
+        client_cls.return_value = client
+        yield client
 
-    # Mock pd.read_csv mapping so dropna() passes
-    mock_read_csv.return_value = pd.DataFrame([{
-        'indicator': 'Indicador Teste - ',
-        'table': '123',
-        'v': 'value',
-        'd': 'desc',
-        'subtitle': 'Sub'
-    }])
+
+def _answer(http, items):
+    response = MagicMock()
+    response.json.return_value = {"items": items}
+    response.raise_for_status.return_value = None
+    http.get.return_value = response
+
+
+@patch("src.ibge.ibge_sched.datetime")
+def test_catalogued_release_today(mock_datetime, http, test_logger):
+    mock_datetime.today.return_value = datetime(2026, 12, 11)
+    _answer(http, API_ITEMS)
 
     df = run_crawler(logger=test_logger)
 
-    assert df is not None
-    assert not df.empty
-    assert isinstance(df, pd.DataFrame)
-    assert 'Indicador Teste - ' in df['title'].values
+    url = http.get.call_args.args[0]
+    params = http.get.call_args.kwargs["params"]
+    assert url == CALENDAR_API
+    assert params["de"] == params["ate"] == "12-11-2026"  # MM-DD-YYYY
 
-@patch('src.ibge.ibge_sched.datetime')
-@patch('src.ibge.ibge_sched.httpx.Client')
-def test_ibge_scheduler_no_data_for_today(mock_httpx_client, mock_datetime, test_logger):
-    # Today is not 10/04/2026
-    mock_datetime.today.return_value = datetime(2026, 4, 11)
+    assert list(df["name"]) == ["Inflação: IPCA"]
+    row = df.iloc[0]
+    assert row["referencia"] == pd.Timestamp(2026, 11, 1)
+    assert row["table"] == "1737"
+    assert df.index[0] == pd.Timestamp(2026, 12, 11)
 
-    mock_response = MagicMock()
-    mock_response.text = MOCK_HTML
-    mock_client_instance = MagicMock()
-    mock_client_instance.get.return_value = mock_response
-    mock_client_instance.__enter__.return_value = mock_client_instance
-    mock_httpx_client.return_value = mock_client_instance
 
-    df = run_crawler(logger=test_logger)
+@patch("src.ibge.ibge_sched.datetime")
+def test_releases_on_other_days_are_ignored(mock_datetime, http, test_logger):
+    mock_datetime.today.return_value = datetime(2026, 12, 12)
+    _answer(http, API_ITEMS)  # all dated 11/12
 
-    assert df is None
+    assert run_crawler(logger=test_logger) is None
 
-@patch('src.ibge.ibge_sched.httpx.Client')
-def test_ibge_scheduler_http_error(mock_httpx_client, test_logger):
-    mock_client_instance = MagicMock()
-    # Simulate a network error
-    mock_client_instance.get.side_effect = Exception("Network error")
-    mock_client_instance.__enter__.return_value = mock_client_instance
-    mock_httpx_client.return_value = mock_client_instance
 
-    df = run_crawler(logger=test_logger)
-    assert df is None
+@patch("src.ibge.ibge_sched.datetime")
+def test_no_catalogued_release(mock_datetime, http, test_logger):
+    mock_datetime.today.return_value = datetime(2026, 12, 11)
+    _answer(http, API_ITEMS[1:])
+
+    assert run_crawler(logger=test_logger) is None
+
+
+def test_http_error_returns_none(http, test_logger):
+    http.get.side_effect = Exception("Network error")
+
+    assert run_crawler(logger=test_logger) is None

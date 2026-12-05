@@ -4,10 +4,9 @@ from dateutil.relativedelta import relativedelta
 from src.anfavea.anfa_calendar import check_release_date
 from src.anfavea.anfa import get_xls_link, read_excel
 from src.anfavea.build_messages import twt_text
-from utils.twitter_client import create_tweet
+from utils.delivery import deliver_draft
 from src.anfavea.gen_viz import viz_anfavea
 from src.models import RunResult
-from utils.firestore_logs import mark_as_posted
 
 
 def run_anfa(logger: logging.Logger, already_posted: set[str]) -> RunResult:
@@ -26,7 +25,7 @@ def run_anfa(logger: logging.Logger, already_posted: set[str]) -> RunResult:
     title = 'anfavea'
 
     if title in already_posted:
-        logger.info("Indicator already tweeted: %s", title)
+        logger.info("Indicator already handled today: %s", title)
         return RunResult(source="anfavea", skipped=1)
 
     release_date = check_release_date()
@@ -47,11 +46,10 @@ def run_anfa(logger: logging.Logger, already_posted: set[str]) -> RunResult:
 
         text = twt_text(df)
         img_buff = viz_anfavea(df)
-        create_tweet(text=text, image_path=f"{title}", image_buffer=img_buff)
+        deliver_draft("anfavea", title, text, img_buff)
         img_buff.close()
 
-        logger.info("Tweet created and sent for %s", title)
-        mark_as_posted("anfavea", title)
+        logger.info("Draft delivered for approval: %s", title)
         return RunResult(source="anfavea", processed=1)
 
     except Exception as e:
@@ -65,7 +63,7 @@ if __name__ == '__main__':
 
     parser = argparse.ArgumentParser(description="Run ANFAVEA crawler manually.")
     parser.add_argument('--date', type=str, help="Target date in YYYY-MM-DD format (default: today)")
-    parser.add_argument('--dry-run', action='store_true', help="Do not tweet or save to Firestore")
+    parser.add_argument('--dry-run', action='store_true', help="Do not send to Telegram or save to Firestore")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -88,20 +86,16 @@ if __name__ == '__main__':
         patchers.append(dt_patcher2)
 
     if args.dry_run:
-        _logger.info("DRY RUN ENABLED - Tweeting and DB updates are disabled.")
-        tweet_patcher = patch('__main__.create_tweet')
-        mock_tweet = tweet_patcher.start()
-        def fake_tweet(text, image_path, image_buffer):
-            _logger.info(f"WOULD TWEET:\n{text}\nIMAGE: {image_path}")
-        mock_tweet.side_effect = fake_tweet
-        patchers.append(tweet_patcher)
-
-        db_patcher = patch('__main__.mark_as_posted')
-        mock_db = db_patcher.start()
-        def fake_db(provider, name):
-            _logger.info(f"WOULD MARK DB: {provider} -> {name}")
-        mock_db.side_effect = fake_db
-        patchers.append(db_patcher)
+        from utils.post_review import review_post_text
+        _logger.info("DRY RUN ENABLED - Telegram delivery and DB updates are disabled.")
+        delivery_patcher = patch('__main__.deliver_draft')
+        mock_delivery = delivery_patcher.start()
+        def fake_deliver(source, indicator, text, image_buffer):
+            review = review_post_text(text)
+            _logger.info(f"WOULD DELIVER [{source}] {indicator}:\n{text}\nREVIEW: errors={review.errors} warnings={review.warnings}")
+            return review
+        mock_delivery.side_effect = fake_deliver
+        patchers.append(delivery_patcher)
 
     try:
         result = run_anfa(_logger, set())

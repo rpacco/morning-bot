@@ -1,10 +1,17 @@
 """
-Morning Bot — Cloud Function entry point.
+Morning Bot — Cloud Function entry points.
 
-Orchestrates all economic data scrapers in parallel (ThreadPoolExecutor),
-using Firestore as the post-log store and Cloud Logging for observability.
+main_run:
+    Orchestrates all economic data scrapers in parallel (ThreadPoolExecutor).
+    Each chart + text is sent to Telegram for manual approval (nothing is
+    posted on X automatically). Firestore is the post-log store and Cloud
+    Logging is used for observability.
+    Triggered by: Google Cloud Scheduler (HTTP trigger, authenticated).
 
-Triggered by: Google Cloud Scheduler (HTTP trigger, authenticated).
+telegram_webhook:
+    Receives the "✅ Postei" / "🗑 Descartar" button presses from Telegram
+    and records them in Firestore.
+    Triggered by: Telegram (public HTTP trigger, protected by a secret token).
 """
 import json
 import logging
@@ -16,13 +23,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 matplotlib.use('Agg')
 
 from utils.logging_config import setup_cloud_logging, log_structured
-from utils.firestore_logs import get_today_posts
-from src.run_fgv import run_fgv_scheduler
-from src.run_ibge import run_ibge
-from src.run_bcb import run_bcb
-from src.run_ppi import run_ppi
-from src.run_anfavea import run_anfa
-from src.run_ssp import run_ssp
 from src.models import RunResult
 
 logger = setup_cloud_logging("morning-bot")
@@ -43,6 +43,15 @@ def main_run(request):
     Returns:
         JSON string summarising each scraper's result.
     """
+    # Imported here so the telegram_webhook function, deployed from the same
+    # source, does not load every scraper on cold start.
+    from utils.firestore_logs import get_today_posts
+    from src.run_fgv import run_fgv_scheduler
+    from src.run_ibge import run_ibge
+    from src.run_bcb import run_bcb
+    from src.run_ppi import run_ppi
+    from src.run_ssp import run_ssp
+
     logger.info("Starting morning-bot execution")
 
     already_posted: set[str] = get_today_posts()
@@ -52,12 +61,16 @@ def main_run(request):
     # NOTE: matplotlib is NOT thread-safe for rendering. Each task creates its
     # own Figure, calls chart.close() immediately after saving to BytesIO, and
     # Agg backend is stateless per-thread, so concurrent rendering is safe.
+    #
+    # ANFAVEA is switched off (Dec 2026): the site redesign removed the Excel
+    # downloads and the release date from the home page, and the new "Central
+    # de Dados" only serves data through an internal endpoint. The code stays
+    # in src/run_anfavea.py and src/anfavea/ for when a public source exists.
     tasks: dict[str, callable] = {
         "fgv":     lambda: run_fgv_scheduler(logger, already_posted),
         "ibge":    lambda: run_ibge(logger, already_posted),
         "bcb":     lambda: run_bcb(logger, already_posted),
         "abicom":  lambda: run_ppi(logger, already_posted),
-        "anfavea": lambda: run_anfa(logger, already_posted),
         "ssp":     lambda: run_ssp(logger, already_posted),
     }
 
@@ -82,6 +95,29 @@ def main_run(request):
     log_structured(logger, "INFO", "Execution complete", results=summary)
 
     return json.dumps(summary, ensure_ascii=False)
+
+
+def telegram_webhook(request):
+    """
+    Cloud Function HTTP handler for Telegram button presses.
+
+    Always answers 200 to authenticated requests, even when handling fails, so
+    Telegram does not keep re-sending the same update; the button stays in place
+    and can simply be pressed again.
+    """
+    from utils.telegram_webhook import SECRET_HEADER, handle_update, verify_secret
+
+    if not verify_secret(request.headers.get(SECRET_HEADER)):
+        logger.warning("Rejected Telegram webhook call without a valid secret token.")
+        return ("forbidden", 403)
+
+    update = request.get_json(silent=True) or {}
+    try:
+        outcome = handle_update(update)
+        log_structured(logger, "INFO", "Telegram update handled", outcome=outcome)
+    except Exception as exc:
+        logger.error("Failed to handle Telegram update: %s", exc)
+    return ("ok", 200)
 
 
 if __name__ == '__main__':

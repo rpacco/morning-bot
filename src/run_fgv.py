@@ -1,19 +1,34 @@
 import logging
 import pandas as pd
-import os
-from src.fgv_ibre.client_login import FGVPortalClient
-from src.fgv_ibre.fgv_ibre import FGVSpider
 from src.fgv_ibre.fgv_sched import run_crawler
+from src.fgv_ibre.fgv_sgs import SGS_SERIES, describe_base, get_fgv_from_sgs
 from src.fgv_ibre.gen_viz import chart_viz
 from src.fgv_ibre.build_messages import gen_text
-from utils.twitter_client import create_tweet
+from utils.delivery import deliver_draft
 from src.models import RunResult
-from utils.firestore_logs import mark_as_posted
+
+# The SGS publishes monthly changes rounded to 2 decimals, so the 12-month
+# change rebuilt from them can be off by a few hundredths (IGP-DI out/2026:
+# 5.00% here, 5.03% in the FGV release).
+SGS_ROUNDING_NOTE = (
+    "Variação em 12 meses calculada a partir das taxas mensais arredondadas do SGS/BCB: "
+    "pode diferir alguns centésimos do release do FGV. Confira antes de postar."
+)
+
+
+def _join(names: list[str]) -> str:
+    """'A', 'A e B', 'A, B e C'."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} e {names[-1]}"
 
 
 def run_fgv_scheduler(logger: logging.Logger, already_posted: set[str]) -> RunResult:
     """
-    Run the FGV/IBRE scheduler: fetch, visualize, and post each indicator.
+    Run the FGV/IBRE scheduler: for each indicator released today, fetch the
+    data, build the text and chart, and deliver the draft for approval.
+
+    The FGV IBRE data portal now requires a captcha and multi-factor login,
+    so the data comes from the BCB SGS copies listed in fgv_sgs.SGS_SERIES.
+    Indicators without a public copy are logged and counted as no_data.
 
     Args:
         logger:         Configured logger (from utils.logging_config).
@@ -37,47 +52,42 @@ def run_fgv_scheduler(logger: logging.Logger, already_posted: set[str]) -> RunRe
     for _, row in df.iterrows():
         title = row['title']
         if title in already_posted:
-            logger.info("Indicator already tweeted: %s", title)
+            logger.info("Indicator already handled today: %s", title)
             result.skipped += 1
             continue
 
-        codes = row['codes']
-        ct_titles = row['meta']
+        columns = SGS_SERIES.get(title)
+        if not columns:
+            logger.warning("No public source for FGV indicator %s (the FGV portal needs captcha + MFA)", title)
+            result.no_data += 1
+            continue
+
         ref_date = pd.to_datetime(row['reference']).date()
         name = row['name']
-        subtitle = row['subtitle']
         emojis = row['emojis']
 
-        logger.info("Running FGVSpider for %s", title)
-        try:
-            fgv_user = os.environ.get("FGV_USER")
-            fgv_password = os.environ.get("FGV_PASSWORD")
-            fgv_portal = FGVPortalClient(gcp_logging_client=logger)
-            client = fgv_portal.login(fgv_user, fgv_password)
-            logger.debug("FGV client obtained: %s", client)
+        # Some components have no verified SGS copy; describe only what is shown.
+        shown = list(columns)
+        complete = shown == list(row['meta'])
+        text_title = title if complete else f"{name}: {_join(shown)}"
+        subtitle = row['subtitle'] if complete else _join(shown)
 
-            spider = FGVSpider(client=client, serie=codes, columns=ct_titles, logger=logger, ref_date=ref_date)
-            result_df = spider.run()
-            logger.debug("Spider result for %s: %s", title, result_df)
+        logger.info("Fetching %s from the BCB SGS", title)
+        try:
+            result_df = get_fgv_from_sgs(columns, ref_date, logger)
 
             if result_df is None or result_df.empty:
-                logger.warning("Spider returned no data for %s", title)
                 result.no_data += 1
                 continue
 
-            try:
-                twt_text = gen_text(result_df, title, emojis)
-                img_buff = chart_viz(result_df, name, subtitle, logger)
-                create_tweet(text=twt_text, image_path=f"{title}", image_buffer=img_buff)
-                img_buff.close()
-                logger.info("Tweet created and sent for %s", title)
-                mark_as_posted("fgv", title)
-                result.processed += 1
-            except Exception as e:
-                logger.error("Failed to tweet data of indicator: %s - %s", title, e)
-                result.errors += 1
+            twt_text = gen_text(result_df, text_title, emojis)
+            img_buff = chart_viz(result_df, name, f"{subtitle} ({describe_base(result_df)})", logger)
+            deliver_draft("fgv", title, twt_text, img_buff, notes=[SGS_ROUNDING_NOTE])
+            img_buff.close()
+            logger.info("Draft delivered for approval: %s", title)
+            result.processed += 1
         except Exception as e:
-            logger.error("Unexpected error while processing %s: %s", title, e)
+            logger.error("Failed to process FGV indicator %s: %s", title, e)
             result.errors += 1
 
     return result

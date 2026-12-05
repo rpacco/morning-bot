@@ -6,13 +6,12 @@ from src.bcb.build_messages import (
     text_fiscais, text_pct, text_cambio, text_credito,
     text_juros, text_credito_livredir, text_correntes, text_m2
 )
-from utils.twitter_client import create_tweet
+from utils.delivery import deliver_draft
 from src.bcb.gen_viz import (
     viz_fiscais, viz_pct, viz_cambio, viz_externo, viz_credito,
     viz_juros, viz_credito_livredir, viz_correntes, viz_m2
 )
 from src.models import RunResult
-from utils.firestore_logs import mark_as_posted
 
 
 _VIZ_FUNCTIONS = {
@@ -75,8 +74,12 @@ def run_bcb(logger: logging.Logger, already_posted: set[str]) -> RunResult:
 
     for _, row in df.iterrows():
         name = row['category']
-        if name in already_posted:
-            logger.info("Indicator already tweeted: %s", name)
+        # Two catalog entries share the category "Créditos do Sistema Financeiro"
+        # (balances and rates), so the subtitle is part of the key that
+        # identifies the draft in Firestore and in the Telegram buttons.
+        key = f"{name} {row['subtitle']}"
+        if key in already_posted:
+            logger.info("Indicator already handled today: %s", key)
             result.skipped += 1
             continue
 
@@ -103,11 +106,10 @@ def run_bcb(logger: logging.Logger, already_posted: set[str]) -> RunResult:
             gen_viz_bcb = _VIZ_FUNCTIONS.get(chart_key)
             twt_text = gen_text(df_series, name)
             chart = gen_viz_bcb(df_series, name, subtitle)
-            create_tweet(twt_text, image_path=f"{name}", image_buffer=chart)
+            deliver_draft("bcb", key, twt_text, chart)
             chart.close()
 
-            logger.info("Tweet created and sent for %s", name)
-            mark_as_posted("bcb", name)
+            logger.info("Draft delivered for approval: %s", key)
             result.processed += 1
         except Exception as e:
             logger.error("Failed to process indicator %s: %s", name, e)
@@ -122,7 +124,7 @@ if __name__ == '__main__':
 
     parser = argparse.ArgumentParser(description="Run BCB crawler manually.")
     parser.add_argument('--date', type=str, help="Target date in YYYY-MM-DD format (default: today)")
-    parser.add_argument('--dry-run', action='store_true', help="Do not tweet or save to Firestore")
+    parser.add_argument('--dry-run', action='store_true', help="Do not send to Telegram or save to Firestore")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -140,20 +142,16 @@ if __name__ == '__main__':
         patchers.append(dt_patcher)
 
     if args.dry_run:
-        _logger.info("DRY RUN ENABLED - Tweeting and DB updates are disabled.")
-        tweet_patcher = patch('__main__.create_tweet')
-        mock_tweet = tweet_patcher.start()
-        def fake_tweet(text, image_path, image_buffer):
-            _logger.info(f"WOULD TWEET:\n{text}\nIMAGE: {image_path}")
-        mock_tweet.side_effect = fake_tweet
-        patchers.append(tweet_patcher)
-
-        db_patcher = patch('__main__.mark_as_posted')
-        mock_db = db_patcher.start()
-        def fake_db(provider, name):
-            _logger.info(f"WOULD MARK DB: {provider} -> {name}")
-        mock_db.side_effect = fake_db
-        patchers.append(db_patcher)
+        from utils.post_review import review_post_text
+        _logger.info("DRY RUN ENABLED - Telegram delivery and DB updates are disabled.")
+        delivery_patcher = patch('__main__.deliver_draft')
+        mock_delivery = delivery_patcher.start()
+        def fake_deliver(source, indicator, text, image_buffer):
+            review = review_post_text(text)
+            _logger.info(f"WOULD DELIVER [{source}] {indicator}:\n{text}\nREVIEW: errors={review.errors} warnings={review.warnings}")
+            return review
+        mock_delivery.side_effect = fake_deliver
+        patchers.append(delivery_patcher)
 
     try:
         result = run_bcb(_logger, set())

@@ -2,7 +2,7 @@
 
 **Descrição**
 
-O perfil criado (@EconDataViz) é um projeto pessoal que visa fornecer dados e gráficos atualizados de dezenas de indicadores econômicos e sociais. O bot é automatizado e publica regularmente no X/Twitter, proporcionando uma visão geral dos principais indicadores econômicos e sociais.
+O perfil criado (@EconDataViz) é um projeto pessoal que visa fornecer dados e gráficos atualizados de dezenas de indicadores econômicos e sociais. A coleta, os gráficos e os rascunhos são automatizados; a publicação no X/Twitter é manual: cada rascunho chega no Telegram para aprovação e é postado à mão.
 
 **Funcionamento**
 
@@ -11,6 +11,37 @@ O perfil criado (@EconDataViz) é um projeto pessoal que visa fornecer dados e g
 * Criação de gráficos personalizados para cada indicador monitorado, utilizando matplotlib e seaborn.
 * Uso de ferramentas do Google Cloud Platform (GCP), incluindo Scheduler, Cloud Functions e Big Query, dentro da quota free-tier.
 * Integração contínua do código através do Github Actions, garantindo o deploy automático das atualizações.
+* Revisão automática de cada texto (valores `nan`, variáveis não preenchidas, tamanho) e envio para aprovação no Telegram.
+
+**Publicação com aprovação manual (Telegram)**
+
+Nada é postado no X automaticamente. Para cada indicador divulgado, o bot manda para um chat privado no Telegram:
+
+1. o gráfico;
+2. o texto pronto para copiar, com os avisos do revisor no topo;
+3. os botões **Abrir no X** (abre o editor do X com o texto), **✅ Postei** e **🗑 Descartar**.
+
+Você acrescenta a sua leitura do dado, posta pelo app do X e toca em **✅ Postei**. O status (`pending`, `posted`, `discarded`) fica na coleção `posts` do Firestore, e um indicador entregue não é reenviado no mesmo dia.
+
+Configuração (uma vez):
+
+1. Crie o bot com o [@BotFather](https://t.me/BotFather) e guarde o token. Mande `/start` para o bot.
+2. Com `TELEGRAM_BOT_TOKEN` exportado, rode `python -m scripts.telegram_setup chat-id` para descobrir o `TELEGRAM_CHAT_ID` e `python -m scripts.telegram_setup secret` para gerar o `TELEGRAM_WEBHOOK_SECRET`.
+3. Cadastre `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` e `TELEGRAM_WEBHOOK_SECRET` nos secrets do GitHub e faça o deploy (push na `main`). O workflow publica duas funções: `m-tt` (coletores) e `m-tt-telegram` (botões).
+4. Aponte os botões para a função: `python -m scripts.telegram_setup set-webhook <URL da m-tt-telegram>` e confira com `webhook-info`.
+
+Para testar um coletor sem enviar nada: `python -m src.run_bcb --dry-run` (também `run_ibge`, `run_ssp`).
+
+**Fontes**
+
+| Fonte | Como é coletada |
+|---|---|
+| BCB | API do SGS e agenda de divulgações do BCB |
+| IBGE | API oficial de calendário (`servicodados.ibge.gov.br/api/v3/calendario`) + API do SIDRA |
+| FGV IBRE | Calendário público do Portal IBRE; dados do IGP-M (com IPA-M e IPC-M) e do IGP-DI (com IPA-DI) pelas cópias no SGS do BCB. O portal de dados do FGV passou a exigir captcha e MFA no login (dez/2026), então IGP-10, Sondagens, ICE, IIE-Br, IAEmp, IVAR e Monitor do PIB estão sem fonte pública. A variação em 12 meses recalculada pelo SGS pode diferir alguns centésimos do release; o rascunho avisa isso no Telegram. |
+| ABICOM | Relatórios diários do PPI no site da ABICOM |
+| SSP-SP | API de estatísticas da SSP |
+| ANFAVEA | **Desligada** (dez/2026): o site novo não tem mais as planilhas em Excel nem a data da coletiva na home, e a "Central de Dados" só entrega os dados por um endpoint interno. O código continua em `src/anfavea/` e `src/run_anfavea.py`. |
 
 **Tecnologias Utilizadas**
 
@@ -28,7 +59,8 @@ O perfil criado (@EconDataViz) é um projeto pessoal que visa fornecer dados e g
 Este repositório contém o código-fonte do bot. Você pode encontrar os seguintes diretórios e arquivos:
 
 * `src`: contém os scripts de coleta/tratamento/postagem dos indicadores
-* `utils`: contém scripts que tratam dos logs/banco de dados.
+* `utils`: contém scripts que tratam dos logs/banco de dados, a revisão dos textos e a entrega/aprovação via Telegram.
+* `scripts`: utilitários de configuração do bot do Telegram.
 * `main.py`: script principal que contem a função para deployment no GCP.
 * `.github`: contém workflow file para automatização do deployment
 * `requirements.txt`: contém os requisitos a serem instalados pela máquina que hospedará a função principal

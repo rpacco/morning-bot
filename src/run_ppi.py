@@ -1,8 +1,7 @@
 from src.abicom.ppi import PpiCrawler
 from src.abicom.gen_viz import gen_text, gen_graph
-from utils.twitter_client import create_tweet
+from utils.delivery import deliver_draft
 from utils.bq_conn import get_data_from_bq_table, upsert_bq_table
-from utils.firestore_logs import mark_as_posted
 from src.models import RunResult
 from datetime import datetime, timedelta
 import pandas as pd
@@ -36,7 +35,7 @@ def run_ppi(logger: logging.Logger, already_posted: set[str]) -> RunResult:
     result.skipped = len(combs) - len(pending)
 
     if not pending:
-        logger.info("ABICOM PPI data already tweeted for all indicators.")
+        logger.info("ABICOM PPI data already handled today for all indicators.")
         return result
 
     today = datetime.today().date()
@@ -66,11 +65,10 @@ def run_ppi(logger: logging.Logger, already_posted: set[str]) -> RunResult:
 
             twt_txt = gen_text(df_updated, comb)
             chart = gen_graph(df_updated, comb)
-            create_tweet(text=twt_txt, image_path=comb, image_buffer=chart)
+            deliver_draft("abicom", comb, twt_txt, chart)
             chart.close()
 
-            logger.info("Tweet created and sent for %s", comb)
-            mark_as_posted("abicom", comb)
+            logger.info("Draft delivered for approval: %s", comb)
             result.processed += 1
         except Exception as e:
             logger.error("Failed to process indicator %s: %s", comb, e)

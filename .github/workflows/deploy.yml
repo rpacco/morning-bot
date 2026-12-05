@@ -36,4 +36,23 @@ jobs:
             --max-instances=1 \
             --memory=1Gi \
             --timeout=540s \
-            --set-env-vars="DATASET_ID=${{ secrets.DATASET_ID }},PROJECT_ID=${{ secrets.PROJECT_ID }},TABLE_ID=${{ secrets.TABLE_ID }},LOG_EXECUTION_ID=${{ secrets.LOG_EXECUTION_ID }},CONSUMER_KEY=${{ secrets.CONSUMER_KEY }},CONSUMER_SECRET=${{ secrets.CONSUMER_SECRET }},ACCESS_TOKEN=${{ secrets.ACCESS_TOKEN }},ACCESS_SECRET=${{ secrets.ACCESS_SECRET }},BEARER_TOKEN=${{ secrets.BEARER_TOKEN }},FGV_USER=${{ secrets.FGV_USER }},FGV_PASSWORD=${{ secrets.FGV_PASSWORD }},GOOGLE_CLOUD_PROJECT=${{ secrets.PROJECT_ID }}"
+            --set-env-vars="DATASET_ID=${{ secrets.DATASET_ID }},PROJECT_ID=${{ secrets.PROJECT_ID }},TABLE_ID=${{ secrets.TABLE_ID }},LOG_EXECUTION_ID=${{ secrets.LOG_EXECUTION_ID }},TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }},TELEGRAM_CHAT_ID=${{ secrets.TELEGRAM_CHAT_ID }},FGV_USER=${{ secrets.FGV_USER }},FGV_PASSWORD=${{ secrets.FGV_PASSWORD }},GOOGLE_CLOUD_PROJECT=${{ secrets.PROJECT_ID }}"
+
+      # Receives the approval buttons pressed in Telegram. It must be public so
+      # Telegram can call it; every request is checked against
+      # TELEGRAM_WEBHOOK_SECRET (header X-Telegram-Bot-Api-Secret-Token).
+      - name: Deploy Telegram webhook (2nd gen)
+        run: |
+          gcloud functions deploy m-tt-telegram \
+            --gen2 \
+            --region=us-central1 \
+            --runtime=python312 \
+            --entry-point=telegram_webhook \
+            --source=. \
+            --trigger-http \
+            --allow-unauthenticated \
+            --min-instances=0 \
+            --max-instances=2 \
+            --memory=512Mi \
+            --timeout=60s \
+            --set-env-vars="TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }},TELEGRAM_CHAT_ID=${{ secrets.TELEGRAM_CHAT_ID }},TELEGRAM_WEBHOOK_SECRET=${{ secrets.TELEGRAM_WEBHOOK_SECRET }},PROJECT_ID=${{ secrets.PROJECT_ID }},GOOGLE_CLOUD_PROJECT=${{ secrets.PROJECT_ID }}"
