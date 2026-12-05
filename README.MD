@@ -25,10 +25,12 @@ Você acrescenta a sua leitura do dado, posta pelo app do X e toca em **✅ Post
 
 Configuração (uma vez):
 
-1. Crie o bot com o [@BotFather](https://t.me/BotFather) e guarde o token. Mande `/start` para o bot.
-2. Com `TELEGRAM_BOT_TOKEN` exportado, rode `python -m scripts.telegram_setup chat-id` para descobrir o `TELEGRAM_CHAT_ID` e `python -m scripts.telegram_setup secret` para gerar o `TELEGRAM_WEBHOOK_SECRET`.
-3. Cadastre `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` e `TELEGRAM_WEBHOOK_SECRET` nos secrets do GitHub e faça o deploy (push na `main`). O workflow publica duas funções: `m-tt` (coletores) e `m-tt-telegram` (botões).
-4. Aponte os botões para a função: `python -m scripts.telegram_setup set-webhook <URL da m-tt-telegram>` e confira com `webhook-info`.
+1. Crie o bot com o [@BotFather](https://t.me/BotFather) (`/newbot`) e guarde o token. Abra o bot e mande `/start`.
+2. Coloque `TELEGRAM_BOT_TOKEN=<token>` no `.env` (ignorado pelo git; o script de setup lê esse arquivo). Rode `python -m scripts.telegram_setup chat-id` e acrescente `TELEGRAM_CHAT_ID=<id>`; rode `python -m scripts.telegram_setup secret` e acrescente `TELEGRAM_WEBHOOK_SECRET=<valor>`. Confira com `python -m scripts.telegram_setup ping`.
+3. Cadastre os três valores nos secrets do GitHub (Settings → Secrets and variables → Actions) **antes** do deploy: sem eles as funções sobem com as variáveis vazias.
+4. Faça o deploy (push na `main`). O workflow publica duas funções: `m-tt` (coletores) e `m-tt-telegram` (botões).
+5. Aponte os botões para a função: `python -m scripts.telegram_setup set-webhook "$(gcloud functions describe m-tt-telegram --gen2 --region=us-central1 --format='value(serviceConfig.uri)')"` e confira com `webhook-info`.
+6. Teste o ciclo completo com `python -m scripts.telegram_setup test-draft` (precisa de `GOOGLE_APPLICATION_CREDENTIALS=gcp-credentials.json` no `.env`, porque grava no Firestore): toque em **✅ Postei** e o botão deve virar "✅ Postado · …".
 
 Para testar um coletor sem enviar nada: `python -m src.run_bcb --dry-run` (também `run_ibge`, `run_ssp`).
 

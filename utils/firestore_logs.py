@@ -52,7 +52,8 @@ def _get_db() -> firestore.Client:
 
 
 def _doc_id(source: str, indicator: str, date: str) -> str:
-    return f"{date}_{source}_{indicator}"
+    # "/" separates path segments in Firestore, so it cannot appear in an ID.
+    return f"{date}_{source}_{indicator}".replace("/", "-")
 
 
 def get_today_posts(date: Optional[str] = None) -> set[str]:

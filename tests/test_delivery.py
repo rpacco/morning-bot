@@ -84,3 +84,11 @@ def test_draft_id_is_short_and_stable():
     assert a == draft_id_for("fgv", "IGP-M e os componentes: IPA-M e IPC-M", "2026-12-05")
     assert len(a) == 16
     assert a != draft_id_for("fgv", "IGP-M e os componentes: IPA-M e IPC-M", "2026-12-06")
+
+
+def test_firestore_ids_never_contain_a_slash():
+    from utils.firestore_logs import _doc_id
+
+    assert "/" not in _doc_id("teste", "Teste 05/12 10:30", "2026-12-05")
+    # names without a slash keep the same ID as before
+    assert _doc_id("ibge", "Inflação: IPCA", "2026-12-05") == "2026-12-05_ibge_Inflação: IPCA"

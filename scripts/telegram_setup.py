@@ -8,9 +8,12 @@ Run from the repository root:
     python -m scripts.telegram_setup ping            # send a test message to TELEGRAM_CHAT_ID
     python -m scripts.telegram_setup set-webhook URL # point button presses to the deployed function
     python -m scripts.telegram_setup webhook-info    # check the webhook status / last error
+    python -m scripts.telegram_setup test-draft      # send a sample draft with the approval buttons
 
 Reads TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and TELEGRAM_WEBHOOK_SECRET from the
-environment.
+environment or from the .env file at the repository root (gitignored).
+test-draft also writes to Firestore, so it needs Google credentials
+(GOOGLE_APPLICATION_CREDENTIALS=gcp-credentials.json in .env, for example).
 """
 import argparse
 import os
@@ -18,6 +21,13 @@ import secrets
 import sys
 
 from utils.telegram_client import TelegramClient, TelegramError
+
+try:  # local convenience; python-dotenv is not a production dependency
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    pass
 
 
 def _client(need_chat: bool = True) -> TelegramClient:
@@ -76,6 +86,33 @@ def cmd_webhook_info(_: argparse.Namespace) -> None:
             print(f"{key}: {info[key]}")
 
 
+def cmd_test_draft(_: argparse.Namespace) -> None:
+    import io
+    from datetime import datetime
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from utils.delivery import deliver_draft
+
+    _client()  # exits with a clear message if the token or chat id is missing
+
+    fig, ax = plt.subplots(figsize=(6, 3.5))
+    ax.bar(["jan", "fev", "mar"], [1.0, 1.5, 1.2], color="royalblue")
+    ax.set_title("Rascunho de teste")
+    chart = io.BytesIO()
+    fig.savefig(chart, format="jpg")
+    plt.close(fig)
+
+    stamp = datetime.now().strftime("%d-%m %Hh%M")
+    text = f"🧪 Rascunho de teste ({stamp}). Não poste: toque em ✅ Postei ou 🗑 Descartar para testar os botões."
+    deliver_draft("teste", f"Teste {stamp}", text, chart)
+    print("Rascunho enviado. Toque num botão no Telegram; o botão deve virar '✅ Postado · ...'.")
+    print("Se nada acontecer, rode webhook-info para ver o último erro.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Configuração do bot de aprovação no Telegram.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -87,6 +124,7 @@ def main() -> None:
     p.set_defaults(func=cmd_set_webhook)
     sub.add_parser("delete-webhook", help="Remove o webhook").set_defaults(func=cmd_delete_webhook)
     sub.add_parser("webhook-info", help="Mostra o status do webhook").set_defaults(func=cmd_webhook_info)
+    sub.add_parser("test-draft", help="Envia um rascunho de teste com os botões").set_defaults(func=cmd_test_draft)
     args = parser.parse_args()
     try:
         args.func(args)
