@@ -48,6 +48,13 @@ def run_ibge(logger: logging.Logger, already_posted: set[str]) -> RunResult:
         logger.info("Running IBGE crawler for %s", name)
         try:
             df_raw = get_ibge_index(title, reference, table, v, d, name)
+            if df_raw is None:
+                # SIDRA's latest period is not the release's reference period:
+                # usually SIDRA has not been updated yet on the release day
+                logger.warning("SIDRA latest period is not the release reference for %s (%s)", name, reference.date())
+                result.no_data += 1
+                continue
+
             df_clean = wrangle(df_raw)
 
             if df_clean.empty:
