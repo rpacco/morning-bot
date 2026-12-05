@@ -15,6 +15,7 @@ Collection structure:
         text:          str   the draft text sent for approval
         review_errors / review_warnings: list[str] from utils.post_review
         telegram_message_id: int  message that carries the approval buttons
+        post_url:      str   link of the post on X, once it is sent to the chat
         delivered_at:  timestamp (server-side)
         posted_at / discarded_at: timestamp set when the button is pressed
 
@@ -28,7 +29,7 @@ Free-tier limits (well within daily bot usage):
 """
 import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from google.cloud import firestore
@@ -104,20 +105,43 @@ def is_already_posted(source: str, indicator: str, date: Optional[str] = None) -
     return doc.exists
 
 
-def get_drafts(date: Optional[str] = None, limit: int = 12) -> list[dict]:
+def get_recent_drafts(days: int = 7, today: Optional[str] = None) -> list[dict]:
     """
-    The day's drafts (indicator, text, status), most recent first.
+    Drafts of the last `days` days (today included), any status, most recent
+    first: the context for the reply suggestions and the candidates when a
+    link to one of our own posts is registered (utils.reply_suggestions).
+    """
+    today = today or today_utc()
+    first = date.fromisoformat(today)
+    dates = [(first - timedelta(days=i)).isoformat() for i in range(days)]
+    docs = [doc.to_dict() for doc in _get_db().collection(_COLLECTION).where("date", "in", dates).stream()]
+    docs.sort(key=lambda d: (d.get("date", ""), str(d.get("delivered_at") or "")), reverse=True)
+    fields = ("draft_id", "source", "indicator", "date", "status", "text", "post_url", "telegram_message_id")
+    return [{f: d.get(f) for f in fields} for d in docs if d.get("text")]
 
-    Used as context for the reply suggestions (utils.reply_suggestions).
+
+def save_post_link(draft_id: str, url: str) -> Optional[dict]:
     """
-    date = date or today_utc()
-    docs = [doc.to_dict() for doc in _get_db().collection(_COLLECTION).where("date", "==", date).stream()]
-    docs.sort(key=lambda d: str(d.get("delivered_at") or ""), reverse=True)
-    return [
-        {"indicator": d.get("indicator", ""), "text": d.get("text", ""), "status": d.get("status", "")}
-        for d in docs[:limit]
-        if d.get("text")
-    ]
+    Store the link of the post published from a draft, and mark the draft as
+    posted (sending the link does what "✅ Postei" does).
+
+    Returns:
+        The draft document as it was before the update, or None if no draft has this id.
+    """
+    db = _get_db()
+    docs = list(db.collection(_COLLECTION).where("draft_id", "==", draft_id).limit(1).stream())
+    if not docs:
+        logger.warning("No draft found for id %s.", draft_id)
+        return None
+
+    doc = docs[0]
+    before = doc.to_dict()
+    update = {"post_url": url, "status": "posted"}
+    if before.get("status") != "posted":
+        update["posted_at"] = firestore.SERVER_TIMESTAMP
+    doc.reference.update(update)
+    logger.info("Draft %s linked to %s.", draft_id, url)
+    return before
 
 
 def today_utc() -> str:

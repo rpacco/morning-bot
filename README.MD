@@ -23,9 +23,9 @@ flowchart TD
     mtt --> tg["Telegram · chat privado<br/>gráfico, texto, botões e buscas no X"]
     mtt --> fs[("Firestore · tt-bot<br/>status de cada rascunho")]
     tg --> x["Você posta no X<br/>e responde quem comenta o dado"]
-    tg -- "webhook (botões e links de posts)" --> hook["m-tt-telegram<br/>registra o botão ou lê o post"]
+    tg -- "webhook (botões e links de posts)" --> hook["m-tt-telegram<br/>registra o botão ou o link do seu post,<br/>ou lê o post de outra conta"]
     hook --> fs
-    hook -- "post e rascunhos do dia" --> llm["Modelos grátis do OpenRouter<br/>3 sugestões de resposta"]
+    hook -- "post e nossos posts recentes" --> llm["Modelos grátis do OpenRouter<br/>3 sugestões que citam o nosso post"]
     llm -. "sugestões" .-> tg
 
     classDef gcp fill:#EEEDFE,stroke:#534AB7,color:#26215C
@@ -100,14 +100,22 @@ Nada é postado no X automaticamente. Para cada indicador divulgado, o bot manda
    * **🔎 Contas da lista**: os posts mais recentes sobre o indicador feitos pelas contas de [`config/x_watchlist.txt`](config/x_watchlist.txt) (pessoas que comentam os indicadores), um @ por linha. Com uma lista longa, a busca é dividida em até 4 botões;
    * **📣 Perfis de notícia**: o mesmo para os perfis grandes de notícia de [`config/x_watchlist_noticias.txt`](config/x_watchlist_noticias.txt). Esses posts juntam dezenas de respostas em minutos, então só vale responder logo depois da publicação.
 
-**Sugestões de resposta.** Achou um post para responder? Mande o link dele no chat do bot, ou compartilhe o post pelo app do X com o chat. O bot lê o post pelo embed público do X e pede a um modelo de linguagem 3 respostas com ângulos diferentes: o número que faltou, o contexto e uma leitura curta. As respostas usam os números dos rascunhos do dia. Mandar o link como resposta à mensagem de um rascunho faz as sugestões usarem esse rascunho, e um texto junto com o link vira uma nota para o modelo (por exemplo, "foco em serviços"). Cada sugestão vem com um botão **✍️ Responder** que abre o X já respondendo ao post, com o texto preenchido para editar. Confira os números e anexe o gráfico antes de postar: a mensagem marca com ⚠️ os números que não aparecem nos rascunhos nem no post e diz qual modelo escreveu as sugestões. Se o post for privado ou o embed falhar, mande o link com o texto do post colado junto.
+**Registro do seu post.** Depois de postar um rascunho, mande o link do seu post no chat do bot, ou compartilhe o post pelo app do X com o chat. O bot reconhece que o post é do @EconDataViz (ou da conta em `X_HANDLE`) e acha o rascunho de origem. Ele usa a mensagem do rascunho, se o link vier como resposta a ela, ou procura nos rascunhos dos últimos 7 dias o texto mais parecido com o do post. O rascunho vira **✅ Postado**, como se você tivesse tocado no botão. O link só fica guardado no Firestore (`post_url`) se o post tiver imagem, conferida pelo embed do X. As respostas só citam posts com o gráfico, e um post sem imagem é marcado como postado, mas nunca é citado. O botão **Abrir no X** do rascunho preenche só o texto, então anexe o gráfico antes de postar.
+
+**Sugestões de resposta.** Achou um post de outra conta para responder? Mande o link dele no chat. O bot lê o post pelo embed público do X e manda ao modelo de linguagem os nossos posts dos últimos 7 dias, mais os rascunhos de hoje ainda não postados. O modelo escolhe o nosso post sobre o mesmo assunto e escreve 3 respostas com ângulos diferentes, usando os números desse post: o número que faltou, o contexto e uma leitura curta.
+
+* **Com link registrado:** o botão **✍️ Responder** abre o X já respondendo ao post, com o texto e o link do nosso post. O X mostra o nosso post, com o gráfico, logo abaixo da resposta. As sugestões ficam em até 250 caracteres, para caber o link.
+* **Sem link registrado:** a mensagem avisa. Mande o link do seu post e peça as sugestões de novo, ou anexe o gráfico.
+* **Nenhum post sobre o assunto:** as respostas saem sem números.
+
+Para usar um rascunho específico, mande o link como resposta à mensagem dele (texto ou gráfico). Um texto junto com o link vira uma nota para o modelo, por exemplo "foco em serviços". A mensagem marca com ⚠️ os números que não aparecem nos nossos posts nem no post original e diz qual modelo escreveu as sugestões. Confira os números antes de postar. Se o post for privado ou o embed falhar, mande o link com o texto do post colado junto.
 
 Os modelos, em ordem (lista em [`utils/reply_suggestions.py`](utils/reply_suggestions.py)):
 
 1. **Modelos grátis do [OpenRouter](https://openrouter.ai)**, com `OPENROUTER_API_KEY`: primeiro os de uso geral da lista `PREFERRED_FREE_MODELS` que ainda estiverem grátis, depois o roteador `openrouter/free`, que escolhe ao acaso um modelo grátis disponível. Se um falha ou responde fora do formato, vai para o próximo. Uma conta sem créditos comprados pode fazer 50 pedidos por dia aos modelos grátis (20 por minuto). Os provedores desses modelos podem guardar ou usar os textos para treino, o que aqui não é problema: só vão o post, que é público, e os rascunhos. Para trocar a lista sem mexer no código, defina `OPENROUTER_MODELS` com os ids separados por vírgula.
 2. **Claude** (pago), com `ANTHROPIC_API_KEY`: usado sozinho, ou quando todos os modelos grátis falham.
 
-Você acrescenta a sua leitura do dado, posta pelo app do X e toca em **✅ Postei**. O status (`pending`, `posted`, `discarded`) fica na coleção `posts` do Firestore, e um indicador entregue não é reenviado no mesmo dia. Depois de **✅ Postei** os botões de busca continuam na mensagem: responda à mão os posts que encontrar, de preferência com o gráfico e um dado que o post não trouxe. As regras do X proíbem respostas automáticas a posts achados por busca, por isso o bot só abre a busca.
+Você acrescenta a sua leitura do dado, posta pelo app do X e manda o link do post no chat (ou toca em **✅ Postei**, que só registra o status). O status (`pending`, `posted`, `discarded`) fica na coleção `posts` do Firestore, e um indicador entregue não é reenviado no mesmo dia. Depois de **✅ Postei** os botões de busca continuam na mensagem: responda à mão os posts que encontrar, de preferência com o gráfico e um dado que o post não trouxe. As regras do X proíbem respostas automáticas a posts achados por busca, por isso o bot só abre a busca.
 
 Configuração (uma vez):
 
@@ -118,7 +126,7 @@ Configuração (uma vez):
 5. Aponte os botões para a função: `python -m scripts.telegram_setup set-webhook "$(gcloud functions describe m-tt-telegram --gen2 --region=us-central1 --format='value(serviceConfig.uri)')"` e confira com `webhook-info`. Rode de novo depois de atualizar o bot para receber as mensagens com links (o webhook passou a pedir `message` além de `callback_query`).
 6. Teste o ciclo completo com `python -m scripts.telegram_setup test-draft` (precisa de `GOOGLE_APPLICATION_CREDENTIALS=gcp-credentials.json` no `.env`, porque grava no Firestore): toque em **✅ Postei** e o botão deve virar "✅ Postado · …".
 
-Para testar um coletor sem enviar nada: `python -m src.run_bcb --dry-run` (também `run_ibge`, `run_ssp`). Para testar as sugestões de resposta no terminal, com `OPENROUTER_API_KEY` (ou `ANTHROPIC_API_KEY`) no `.env`: `python -m scripts.telegram_setup suggest <link do post> --rascunho "<texto do rascunho>"`. Acrescente `--modelo <id>` para comparar um modelo grátis específico.
+Para testar um coletor sem enviar nada: `python -m src.run_bcb --dry-run` (também `run_ibge`, `run_ssp`). Para testar as sugestões de resposta no terminal, com `OPENROUTER_API_KEY` (ou `ANTHROPIC_API_KEY`) no `.env`: `python -m scripts.telegram_setup suggest <link do post> --nosso-post <link de um post nosso>` (repita `--nosso-post` para vários; `--rascunho "<texto>"` simula um rascunho ainda não postado). Acrescente `--modelo <id>` para comparar um modelo grátis específico.
 
 **Fontes**
 
