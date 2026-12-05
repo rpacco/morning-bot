@@ -1,116 +1,90 @@
+"""
+IBGE release calendar.
+
+Reads the official calendar API (servicodados.ibge.gov.br/api/v3/calendario)
+and returns the catalogued indicators released today. The HTML calendar page
+(ibge.gov.br/calendario/mensal.html) answers 403 to automated clients since
+late 2026, so it is no longer used.
+"""
+import logging
+from datetime import date, datetime
+
 import httpx
 import pandas as pd
-from datetime import datetime
-from bs4 import BeautifulSoup
-import logging
 
-def fetch_calendar_data(url: str, logger: logging.Logger = None) -> str:
-    if logger:
-        logger.info(f"Fetching IBGE calendar data from {url}")
-        
-    with httpx.Client(follow_redirects=True) as client:
-        response = client.get(url)
-        response.raise_for_status()  # Ensure we got a successful response
-        
-        if logger:
-            logger.info("Successfully fetched calendar HTML data.")
-            
-        return response.text
+CALENDAR_API = "https://servicodados.ibge.gov.br/api/v3/calendario/"
+CATALOG_PATH = "src/ibge/cat_ibge.csv"
 
-def parse_calendar_html(html: str, logger: logging.Logger = None) -> pd.DataFrame:
+
+def fetch_calendar(day: date, logger: logging.Logger = None) -> list[dict]:
+    """Return the calendar API items released on `day`."""
+    api_day = day.strftime("%m-%d-%Y")  # the API expects MM-DD-YYYY
     if logger:
-        logger.info("Initializing HTML parsing using BeautifulSoup.")
-        
-    soup = BeautifulSoup(html, 'html.parser')
-    calendar = soup.select("ul.agenda--lista")
-    
-    if not calendar:
-        if logger:
-            logger.info("No calendar container found in the HTML.")
-        return pd.DataFrame()
-        
-    title_elements = soup.select("ul.agenda--lista div.agenda--lista__evento")
-    divulga_data = soup.select("ul.agenda--lista div.agenda--lista__data")
-    ref_data = soup.select("ul.agenda--lista p.metadados.metadados--agenda")
-    
-    data = []
-    for title, data_value, ref_value in zip(title_elements, divulga_data, ref_data):
-        data.append({
-            'title': title.get_text(strip=True),
-            'divulgacao': pd.to_datetime(
-                data_value.get_text(strip=True),
-                dayfirst=True
-            ),
-            'referencia': ref_value.get_text(strip=True)
+        logger.info(f"Fetching IBGE calendar for {day} from {CALENDAR_API}")
+
+    with httpx.Client(follow_redirects=True, timeout=30) as client:
+        response = client.get(CALENDAR_API, params={"de": api_day, "ate": api_day, "qtd": 100})
+        response.raise_for_status()
+        return response.json().get("items", [])
+
+
+def _reference_month(item: dict) -> pd.Timestamp | None:
+    """Last month covered by the release (the end of the range, if there is one)."""
+    year, month = item.get("ano_referencia_fim"), item.get("mes_referencia_fim")
+    if not (year and month):
+        year, month = item.get("ano_referencia_inicio"), item.get("mes_referencia_inicio")
+    if not (year and month):
+        return None
+    return pd.Timestamp(year=int(year), month=int(month), day=1)
+
+
+def parse_calendar(items: list[dict], day: date, logger: logging.Logger = None) -> pd.DataFrame:
+    """Keep the catalogued indicators released on `day`, with their SIDRA parameters."""
+    rows = []
+    for item in items:
+        released = pd.to_datetime(item["data_divulgacao"], format="%d/%m/%Y %H:%M:%S")
+        reference = _reference_month(item)
+        if released.date() != day or reference is None:
+            continue
+        rows.append({
+            "title": item["titulo"].strip(),
+            "divulgacao": released.normalize(),
+            "referencia": reference,
         })
 
     if logger:
-        logger.info(f"Parsed {len(data)} initial events from HTML list.")
+        logger.info(f"{len(rows)} IBGE releases on {day}")
+    if not rows:
+        return pd.DataFrame()
 
-    df = pd.DataFrame(data)
-    
-    if df.empty:
-        if logger:
-            logger.info("Parsed data structure is empty.")
-        return df
-        
-    df['title'] = df['title'].str.replace('Período de referência.*', '', regex=True)
-    df['referencia'] = df['referencia'].str.extract(r': (\d{1,2}/\d{4})')
-    df['referencia'] = pd.to_datetime(df['referencia'], format='%m/%Y')
+    catalog = pd.read_csv(CATALOG_PATH, delimiter=",", dtype=str)
+    df = pd.DataFrame(rows).merge(catalog, left_on="title", right_on="indicator", how="inner")
+    df = df.drop(columns="indicator").dropna()
+    return df.set_index("divulgacao").sort_index()
 
-    if logger:
-        logger.info("Loading reference mapping file: src/ibge/cat_ibge.csv")
-        
-    with open('src/ibge/cat_ibge.csv', 'r') as f:
-        cat_ibge_df = pd.read_csv(f, delimiter=',', dtype=str)
 
-    df = pd.merge(df, cat_ibge_df, left_on='title', right_on='indicator', how='left')
-    df['divulgacao'] = pd.to_datetime(df['divulgacao'])
-    df.set_index('divulgacao', drop=True, inplace=True)
-    df = df.drop('indicator', axis=1)
-    df = df.dropna().sort_index(ascending=True)
-
-    today = datetime.today().date()
-    
-    if logger:
-        logger.info(f"Filtering the dataset for today's date: {today}")
-
-    try:
-        df = df.loc[f'{today}']
-        if logger:
-            logger.info("Successfully filtered metrics for today.")
-        return df
-    except KeyError:
-        if logger:
-            logger.info(f"No indicators matched the date {today} in the filtered dataframe.")
-        return pd.DataFrame()  # Empty DataFrame if no data for today
-
-def run_crawler(logger: logging.Logger = None, **kwargs) -> pd.DataFrame:
+def run_crawler(logger: logging.Logger = None, **kwargs) -> pd.DataFrame | None:
+    """Catalogued IBGE indicators released today, or None if there are none."""
     if logger:
         logger.info("Starting IBGE Crawler execution.")
-        
-    url = "https://www.ibge.gov.br/calendario/mensal.html"
-    
+
+    today = datetime.today().date()
     try:
-        html = fetch_calendar_data(url, logger)
-        df = parse_calendar_html(html, logger)
-        
-        if isinstance(df, pd.DataFrame) and not df.empty:
-            if logger:
-                logger.info(f"{len(df)} indicators release predicted for today")
-            return df
-        elif isinstance(df, pd.Series) and not df.empty:
-            if logger:
-                logger.info(f"{len(df)} indicators release predicted for today")
-            return df.to_frame().T
-        else:
-            if logger:
-                logger.warning("No data returned from IBGE scheduler")
-            return None
+        df = parse_calendar(fetch_calendar(today, logger), today, logger)
     except Exception as e:
         if logger:
             logger.error(f"Error during IBGE crawler execution: {e}")
         return None
+
+    if df.empty:
+        if logger:
+            logger.info(f"No catalogued IBGE indicator released on {today}")
+        return None
+
+    if logger:
+        logger.info(f"{len(df)} indicators release predicted for today")
+    return df
+
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')

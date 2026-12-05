@@ -1,0 +1,15 @@
+services:
+  morning-bot:
+    build: .
+    container_name: morning-bot-local
+    ports:
+      - "8080:8080"
+    # Puxa todas as variáveis de ambiente locais que você normalmente definiria no deploy do GCP
+    env_file:
+      - .env
+    environment:
+      # Exige a presença do json local fornecido pelo usuário para logar os requests oficiais (GCP resources)
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/gcp-credentials.json
+    volumes:
+      # Monta o diretório atual no container; alterações refletem instantaneamente no servidor caso reiniciado
+      - .:/app

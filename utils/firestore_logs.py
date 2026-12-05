@@ -7,16 +7,26 @@ tweet posted.
 
 Collection structure:
     posts/{date}_{source}_{indicator}
-        source:     str   e.g. "bcb"
-        indicator:  str   e.g. "IPCA"
-        date:       str   ISO date "2025-01-15"
-        posted_at:  timestamp (server-side)
+        source:        str   e.g. "bcb"
+        indicator:     str   e.g. "IPCA"
+        date:          str   ISO date "2025-01-15"
+        draft_id:      str   short id used in Telegram button callbacks
+        status:        str   "pending" (sent for approval) | "posted" | "discarded"
+        text:          str   the draft text sent for approval
+        review_errors / review_warnings: list[str] from utils.post_review
+        telegram_message_id: int  message that carries the approval buttons
+        delivered_at:  timestamp (server-side)
+        posted_at / discarded_at: timestamp set when the button is pressed
+
+Any document for today, whatever its status, means the indicator was already
+handled today, so the scrapers do not send it again.
 
 Free-tier limits (well within daily bot usage):
     50,000 reads/day
     20,000 writes/day
     20,000 deletes/day
 """
+import hashlib
 import logging
 from datetime import datetime, timezone
 from typing import Optional
@@ -42,7 +52,8 @@ def _get_db() -> firestore.Client:
 
 
 def _doc_id(source: str, indicator: str, date: str) -> str:
-    return f"{date}_{source}_{indicator}"
+    # "/" separates path segments in Firestore, so it cannot appear in an ID.
+    return f"{date}_{source}_{indicator}".replace("/", "-")
 
 
 def get_today_posts(date: Optional[str] = None) -> set[str]:
@@ -93,25 +104,70 @@ def is_already_posted(source: str, indicator: str, date: Optional[str] = None) -
     return doc.exists
 
 
-def mark_as_posted(source: str, indicator: str, date: Optional[str] = None) -> None:
-    """
-    Record that an indicator was successfully posted.
+def today_utc() -> str:
+    """Today's date (UTC) as used in document ids."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-    Args:
-        source:    Data source name.
-        indicator: Indicator/chart name.
-        date:      ISO date string. Defaults to today (UTC).
-    """
-    if date is None:
-        date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
+def draft_id_for(source: str, indicator: str, date: str) -> str:
+    """
+    Short, stable id for a draft.
+
+    Telegram limits button callback data to 64 bytes, and indicator names can
+    be long, so the document id itself cannot be used there.
+    """
+    return hashlib.sha1(_doc_id(source, indicator, date).encode("utf-8")).hexdigest()[:16]
+
+
+def record_draft(
+    source: str,
+    indicator: str,
+    *,
+    date: str,
+    draft_id: str,
+    text: str,
+    review_errors: list[str],
+    review_warnings: list[str],
+    telegram_message_id: Optional[int],
+) -> None:
+    """Record that a draft was sent for approval (status "pending")."""
     db = _get_db()
     db.collection(_COLLECTION).document(_doc_id(source, indicator, date)).set(
         {
             "source": source,
             "indicator": indicator,
             "date": date,
-            "posted_at": firestore.SERVER_TIMESTAMP,
+            "draft_id": draft_id,
+            "status": "pending",
+            "text": text,
+            "review_errors": review_errors,
+            "review_warnings": review_warnings,
+            "telegram_message_id": telegram_message_id,
+            "delivered_at": firestore.SERVER_TIMESTAMP,
         }
     )
-    logger.info("Marked '%s/%s' as posted for %s.", source, indicator, date)
+    logger.info("Recorded draft '%s/%s' (%s) for %s.", source, indicator, draft_id, date)
+
+
+def set_draft_status(draft_id: str, status: str) -> Optional[dict]:
+    """
+    Set a draft's status ("posted" or "discarded") from a Telegram button.
+
+    Returns:
+        The draft document as a dict, or None if no draft has this id.
+    """
+    if status not in ("posted", "discarded"):
+        raise ValueError(f"Unknown draft status: {status!r}")
+
+    db = _get_db()
+    docs = list(
+        db.collection(_COLLECTION).where("draft_id", "==", draft_id).limit(1).stream()
+    )
+    if not docs:
+        logger.warning("No draft found for id %s.", draft_id)
+        return None
+
+    doc = docs[0]
+    doc.reference.update({"status": status, f"{status}_at": firestore.SERVER_TIMESTAMP})
+    logger.info("Draft %s marked as %s.", draft_id, status)
+    return doc.to_dict()

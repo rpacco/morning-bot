@@ -11,9 +11,9 @@ class RunResult(BaseModel):
     """Standard return type for all run_* scraper functions."""
 
     source: str = Field(..., description="Data source identifier (bcb, ibge, fgv, abicom, anfavea).")
-    processed: int = Field(default=0, description="Number of indicators successfully scraped and tweeted.")
+    processed: int = Field(default=0, description="Number of indicators scraped and delivered to Telegram for approval.")
     errors: int = Field(default=0, description="Number of indicators that raised exceptions.")
-    skipped: int = Field(default=0, description="Number of indicators already posted (skipped).")
+    skipped: int = Field(default=0, description="Number of indicators already handled today (skipped).")
     no_data: int = Field(default=0, description="Number of indicators with no new data from the source.")
     message: str = Field(default="", description="Optional human-readable summary.")
 
