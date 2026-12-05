@@ -19,7 +19,7 @@ O caminho de um rascunho num dia normal, da coleta até o post:
 
 ```mermaid
 flowchart TD
-    sched["Cloud Scheduler<br/>a cada 20 min, 8h às 10h, dias úteis"] --> mtt["m-tt · coletores<br/>BCB, IBGE, FGV, ABICOM e SSP"]
+    sched["Cloud Scheduler<br/>a cada 5 min, 8h às 10h55, dias úteis"] --> mtt["m-tt · coletores<br/>BCB, IBGE, FGV, ABICOM e SSP"]
     mtt --> tg["Telegram · chat privado<br/>gráfico, texto e botões"]
     mtt --> fs[("Firestore · tt-bot<br/>status de cada rascunho")]
     tg --> x["Você posta no X<br/>com a sua leitura do dado"]
