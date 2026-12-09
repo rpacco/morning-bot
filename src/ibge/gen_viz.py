@@ -5,7 +5,7 @@ from io import BytesIO
 
 from src.ibge.ibge import is_quarterly, quarter_label
 
-# Canonical columns (set by wrangle) and legend labels of the two series drawn
+# Canonical columns (set by canonical_columns) and legend labels of the two series drawn
 # per chart: (short-term column, long-term column, short legend, long legend)
 MONTHLY_SERIES = ('Variação mensal', 'Variação acumulada em 12 meses', '% MoM', '% YoY')
 QUARTERLY_SERIES = ('Variação trimestral', 'Variação acumulada em 4 trimestres', '% QoQ', '% acum. 4 tri')
@@ -22,7 +22,8 @@ def period_labels(df):
     return [x.strftime("%b/%y") for x in df.index]
 
 
-def wrangle(df):
+def canonical_columns(df):
+    """Copy of a SIDRA series with the column names the texts and charts use."""
     quarterly = is_quarterly(df)
 
     # Define the patterns and their corresponding names
@@ -44,12 +45,12 @@ def wrangle(df):
         else:
             return col  # Return the original column name if no pattern matches
 
-    # Apply the mapping function to each column name
-    df.columns = [map_column(col) for col in df.columns]
+    return df.set_axis([map_column(col) for col in df.columns], axis=1)
 
-    df = df.iloc[-13:,]
-    
-    return df
+
+def wrangle(df):
+    """The last 13 periods, with canonical column names."""
+    return canonical_columns(df).iloc[-13:]
 
 def gen_chart(df, name, subtitle):
     dpi = 100

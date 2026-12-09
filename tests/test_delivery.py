@@ -1,10 +1,11 @@
 import io
+import re
 from unittest.mock import MagicMock, patch
 from urllib.parse import unquote
 
 import pytest
 
-from utils.delivery import X_COMPOSE_URL, deliver_draft
+from utils.delivery import X_COMPOSE_URL, deliver_chart_option, deliver_draft
 from utils.firestore_logs import draft_id_for
 
 
@@ -107,3 +108,22 @@ def test_draft_ends_with_the_x_search_buttons(mock_record, mock_watchlist, tg):
         "📣 Perfis de notícia",
     ]
     assert all("since%3A2026-12-05" in row[0]["url"] for row in keyboard[2:])
+
+
+def test_chart_option_carries_the_phrase_and_leads_back_to_the_draft(tg):
+    from utils.telegram_webhook import _replied_draft
+
+    deliver_chart_option(
+        "ibge", "Inflação: IPCA", io.BytesIO(b"opcao"), "IPCA em 12 meses sobe a 4,95%", "Em setembro de 2025, estava em 5,17%."
+    )
+
+    assert tg.send_photo.call_args.args[0] == b"opcao"
+    caption = tg.send_photo.call_args.kwargs["caption"]
+    assert "<code>IPCA em 12 meses sobe a 4,95%. Em setembro de 2025, estava em 5,17%.</code>" in caption
+    tg.send_message.assert_not_called()  # the draft's message keeps the buttons
+
+    # Telegram gives the caption back without the HTML tags.
+    plain = re.sub(r"</?\w+>", "", caption)
+    draft = {"indicator": "Inflação: IPCA", "telegram_message_id": 11}
+    other = {"indicator": "Inflação: IPCA-15", "telegram_message_id": 12}
+    assert _replied_draft({"message_id": 13, "caption": plain}, [other, draft]) is draft
