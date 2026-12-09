@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import pytest
 
-from src.ibge.ibge import QUARTER_INDEX
+from src.ibge.ibge import MONTH_INDEX, QUARTER_INDEX
 from src.run_ibge import run_ibge
 
 LOGGER = logging.getLogger("test")
@@ -69,3 +69,65 @@ def test_quarterly_gdp_draft_delivered(mock_cal, mock_index, mock_deliver):
     source, key, text, _ = mock_deliver.call_args.args
     assert (source, key) == ("ibge", "Produto Interno Bruto- PIB")
     assert text.startswith("## Produto Interno Bruto- PIB, referência 3º tri/2026:")
+
+
+def _ipca_calendar():
+    return pd.DataFrame([{
+        "title": "Índice Nacional de Preços ao Consumidor Amplo",
+        "referencia": pd.Timestamp(2026, 10, 1),
+        "table": "1737",
+        "v": "63,2265",
+        "d": "d/v63%202,v2265%202",
+        "name": "Inflação: IPCA",
+        "subtitle": "Índice Nacional de Preços ao Consumidor Amplo",
+    }], index=pd.DatetimeIndex([pd.Timestamp(2026, 11, 12)], name="divulgacao"))
+
+
+def _ipca_series():
+    index = pd.date_range(end="2026-10-01", periods=24, freq="MS", name=MONTH_INDEX)
+    return pd.DataFrame(
+        {"IPCA - Variação acumulada em 12 meses": [4.5] * 22 + [4.58, 4.63], "IPCA - Variação mensal": [0.4] * 23 + [0.14]},
+        index=index,
+    )
+
+
+GROUP_VALUES = pd.Series({"Alimentação e bebidas": 0.22, "Comunicação": 0.04, "Transportes": -0.12})
+
+
+@patch("src.run_ibge.fetch_contributions", return_value=GROUP_VALUES)
+@patch("src.run_ibge.deliver_chart_option")
+@patch("src.run_ibge.deliver_draft")
+@patch("src.run_ibge.get_ibge_index")
+@patch("src.run_ibge.run_crawler")
+def test_ipca_draft_is_followed_by_the_chart_options(mock_cal, mock_index, mock_deliver, mock_option, mock_fetch):
+    mock_cal.return_value = _ipca_calendar()
+    mock_index.return_value = _ipca_series()
+    order = []
+    mock_deliver.side_effect = lambda *a, **k: order.append("draft")
+    mock_option.side_effect = lambda *a, **k: order.append(a[3])
+
+    result = run_ibge(LOGGER, set())
+
+    assert (result.processed, result.errors) == (1, 0)
+    assert order == [
+        "draft",
+        "IPCA em 12 meses sobe a 4,63%, maior nível desde pelo menos novembro de 2024",
+        "Maior pressão no IPCA de outubro veio de alimentação",
+    ]
+    assert mock_fetch.call_args.args[1] == pd.Timestamp(2026, 10, 1)
+
+
+@patch("src.run_ibge.fetch_contributions", return_value=None)
+@patch("src.run_ibge.deliver_chart_option", side_effect=RuntimeError("Telegram fora do ar"))
+@patch("src.run_ibge.deliver_draft")
+@patch("src.run_ibge.get_ibge_index")
+@patch("src.run_ibge.run_crawler")
+def test_failed_options_do_not_fail_the_draft(mock_cal, mock_index, mock_deliver, mock_option, mock_fetch):
+    mock_cal.return_value = _ipca_calendar()
+    mock_index.return_value = _ipca_series()
+
+    result = run_ibge(LOGGER, set())
+
+    assert (result.processed, result.errors) == (1, 0)
+    mock_deliver.assert_called_once()
+    mock_option.assert_called_once()  # the groups were missing, so only the 12-month chart was tried

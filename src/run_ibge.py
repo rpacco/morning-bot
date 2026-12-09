@@ -2,10 +2,56 @@ import logging
 import pandas as pd
 from src.ibge.ibge import get_ibge_index
 from src.ibge.ibge_sched import run_crawler
-from src.ibge.gen_viz import wrangle, gen_chart
+from src.ibge.gen_viz import canonical_columns, gen_chart, wrangle
+from src.ibge.insight_charts import contributions_chart, yearly_rate_chart
+from src.ibge.insights import PRICE_INDICES, describe_contributions, describe_yearly_rate, fetch_contributions
 from src.ibge.build_messages import gen_text
-from utils.delivery import deliver_draft
+from utils.delivery import deliver_chart_option, deliver_draft
 from src.models import RunResult
+
+
+def send_chart_options(name: str, df_raw: pd.DataFrame, reference: pd.Timestamp, logger: logging.Logger) -> int:
+    """
+    Send the extra charts of a consumer price index after its draft: the 12-month
+    rate in its history and the contribution of each group.
+
+    They are optional, so a failure is logged and never raised: the draft is
+    already in the chat, and counting an error here would not resend them.
+
+    Returns:
+        How many options were sent.
+    """
+    table = PRICE_INDICES.get(name)
+    if table is None:
+        return 0
+
+    series = canonical_columns(df_raw)
+
+    def yearly_rate():
+        insight = describe_yearly_rate(table.label, series['Variação acumulada em 12 meses'])
+        return insight and (insight, yearly_rate_chart(insight))
+
+    def contributions():
+        values = fetch_contributions(table, reference)
+        if values is None:
+            return None
+        insight = describe_contributions(table.label, values, series['Variação mensal'].iloc[-1], reference)
+        return insight and (insight, contributions_chart(insight))
+
+    sent = 0
+    for build in (yearly_rate, contributions):
+        try:
+            option = build()
+            if option is None:
+                logger.warning("No %s chart option for %s", build.__name__, name)
+                continue
+            insight, chart = option
+            deliver_chart_option("ibge", name, chart, insight.title, insight.detail)
+            chart.close()
+            sent += 1
+        except Exception as e:
+            logger.warning("Chart option %s failed for %s: %s", build.__name__, name, e, exc_info=True)
+    return sent
 
 
 def run_ibge(logger: logging.Logger, already_posted: set[str]) -> RunResult:
@@ -69,6 +115,7 @@ def run_ibge(logger: logging.Logger, already_posted: set[str]) -> RunResult:
 
             logger.info("Draft delivered for approval: %s", name)
             result.processed += 1
+            send_chart_options(name, df_raw, reference, logger)
         except Exception as e:
             logger.error("Failed to process indicator %s: %s", name, e, exc_info=True)
             result.errors += 1
@@ -110,6 +157,13 @@ if __name__ == '__main__':
             return review
         mock_delivery.side_effect = fake_deliver
         patchers.append(delivery_patcher)
+
+        option_patcher = patch('__main__.deliver_chart_option')
+        mock_option = option_patcher.start()
+        mock_option.side_effect = lambda source, indicator, image, title, detail="": _logger.info(
+            f"WOULD DELIVER CHART OPTION [{source}] {indicator}: {title}. {detail}"
+        )
+        patchers.append(option_patcher)
 
     try:
         result = run_ibge(_logger, set())

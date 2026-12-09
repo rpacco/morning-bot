@@ -117,3 +117,26 @@ def deliver_draft(
     else:
         logger.info("Draft %s/%s delivered for approval.", source, indicator)
     return review
+
+
+def deliver_chart_option(
+    source: str,
+    indicator: str,
+    image_buffer: io.BytesIO,
+    title: str,
+    detail: str = "",
+) -> None:
+    """
+    Send another chart for a draft that was already delivered, so the user can
+    post it instead of the main one. It has no buttons and no Firestore record:
+    the draft's own message keeps tracking the post.
+    """
+    line = f"{title}. {detail}".strip()
+    caption = (
+        f"🔁 <b>Outra opção de gráfico</b> para este post. Frase pronta (toque para copiar):\n"
+        f"<code>{html.escape(line)}</code>\n\n"
+        # The webhook finds the draft by the end of the caption when this photo is replied to.
+        f"📊 <b>{html.escape(source.upper())}</b> · {html.escape(indicator)}"
+    )
+    get_telegram_client().send_photo(image_buffer.getvalue(), filename=f"{_slug(title)[:60]}.jpg", caption=caption)
+    logger.info("Chart option for %s/%s delivered: %s", source, indicator, title)
