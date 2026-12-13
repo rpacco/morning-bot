@@ -84,3 +84,57 @@ def test_bcb_calendar_api_failure(mock_get, mock_datetime, test_logger):
     
     # If API fails, dataframe is built empty, so no matches for the date
     assert df is None
+
+
+# The BCB renames events in its agenda: in 2026 the IBC-Br list returns
+# "Índice de Atividade Econômica do Banco Central (IBC-Br)".
+IBC_BR_LIST = 'Índice de atividade econômica (IBC-Br)'
+IBC_BR_NAME = 'Índice de Atividade Econômica do Banco Central (IBC-Br)'
+
+
+def agenda_answer(events_by_list):
+    """requests.get stand-in that answers each agenda list with its own events."""
+    def get(url, *args, **kwargs):
+        response = MagicMock(ok=True)
+        list_name = url.split('lista=', 1)[1].split('&', 1)[0]
+        response.json.return_value = {'conteudo': events_by_list.get(list_name, [])}
+        return response
+    return get
+
+
+def event(name, day, reference):
+    return {'evento': name, 'dataEvento': f'{day}T09:30:00', 'fimEvento': None,
+            'descricao': f'<p>Referência​ {reference}​</p>'}
+
+
+@patch('src.bcb.bcb_sched.datetime')
+@patch('src.bcb.bcb_sched.requests.get')
+def test_bcb_calendar_keeps_the_list_of_each_event(mock_get, mock_datetime, test_logger, caplog):
+    mock_datetime.today.return_value = datetime(2026, 12, 11)
+    mock_get.side_effect = agenda_answer({IBC_BR_LIST: [event(IBC_BR_NAME, '2026-12-11', 'outubro de 2026')]})
+
+    with caplog.at_level(logging.INFO, logger=test_logger.name):
+        df = bcb_calendar('mes', logger=test_logger)
+
+    assert len(df) == 1
+    row = df.iloc[0]
+    assert row['evento'] == IBC_BR_NAME
+    assert row['agenda'] == IBC_BR_LIST
+    assert row['descricao'] == pd.Timestamp(2026, 10, 1)
+    # One event due today is counted as one, not as the number of columns
+    assert "1 indicators release predicted for today" in caplog.text
+
+
+@patch('src.bcb.bcb_sched.datetime')
+@patch('src.bcb.bcb_sched.requests.get')
+def test_fluxo_cambial_follows_the_external_sector_list(mock_get, mock_datetime, test_logger):
+    # 3 business days after the external sector release, whatever its display name
+    mock_datetime.today.return_value = datetime(2026, 12, 23)
+    mock_get.side_effect = agenda_answer({
+        'Estatísticas do setor externo': [event('Setor externo (novo nome)', '2026-12-18', 'novembro de 2026')],
+    })
+
+    df = bcb_calendar('mes', logger=test_logger)
+
+    assert df['evento'].tolist() == ['Fluxo Cambial']
+    assert df['agenda'].tolist() == ['Fluxo Cambial']

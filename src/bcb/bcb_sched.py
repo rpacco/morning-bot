@@ -7,6 +7,23 @@ from bs4 import BeautifulSoup
 import re
 import json
 
+# Agenda lists queried on the BCB site. Each event comes back with a display
+# name that the BCB may change (in 2026 "Índice de atividade econômica (IBC-Br)"
+# became "Índice de Atividade Econômica do Banco Central (IBC-Br)"), so every
+# row keeps, in the 'agenda' column, the list it came from: run_bcb matches the
+# catalog (cat_bcb.json) on it.
+AGENDAS = [
+    'Boletim Regional', 'Eventos no Banco Central', 'Estatísticas do Valores a Receber', 'Focus',
+    'Indicadores', 'Informações ao Banco Central', 'Notas para a imprensa', 'Ranking de Reclamações',
+    'Relatório de Economia Bancária', 'Relatório de Inflação', 'Reuniões do CMN e COMOC',
+    'Reuniões do Comef', 'Reuniões do Copom', 'Reuniões do Coremec', 'Reuniões do GRC',
+    'Índice de atividade econômica (IBC-Br)', 'Estatísticas Fiscais', 'Estatísticas do setor externo',
+    'Estatísticas monetárias e de crédito', 'Pesquisa de Expectativas do Mercado', 'Relatório de Estabilidade Financeira'
+]
+
+# Not in the BCB agenda: published 3 business days after the external sector statistics.
+FLUXO_CAMBIAL = 'Fluxo Cambial'
+
 
 def bcb_calendar(arg, logger = None):
     """
@@ -14,8 +31,9 @@ def bcb_calendar(arg, logger = None):
     Extracts relevant event information from the HTML content, creates a DataFrame, and returns it.
     Returns:
         pd.DataFrame: A DataFrame containing the extracted event data with columns:
-                      'evento', 'dataEvento', 'fimEvento', and 'descricao'.
+                      'evento', 'agenda', 'dataEvento', 'fimEvento', and 'descricao'.
                       'evento': The event type or name.
+                      'agenda': The list of AGENDAS that returned the event.
                       'dataEvento': The start date and time of the event.
                       'fimEvento': The end date and time of the event (if available).
                       'descricao': The description of the event.
@@ -23,14 +41,6 @@ def bcb_calendar(arg, logger = None):
         This function fetches event data for the current date until December 31st of the current year.
         The 'descricao' column contains HTML content, and the function extracts text from it.
     """
-    lista = [
-        'Boletim Regional', 'Eventos no Banco Central', 'Estatísticas do Valores a Receber', 'Focus', 
-        'Indicadores', 'Informações ao Banco Central', 'Notas para a imprensa', 'Ranking de Reclamações',
-        'Relatório de Economia Bancária', 'Relatório de Inflação', 'Reuniões do CMN e COMOC',
-        'Reuniões do Comef', 'Reuniões do Copom', 'Reuniões do Coremec', 'Reuniões do GRC',
-        'Índice de atividade econômica (IBC-Br)', 'Estatísticas Fiscais', 'Estatísticas do setor externo',
-        'Estatísticas monetárias e de crédito', 'Pesquisa de Expectativas do Mercado', 'Relatório de Estabilidade Financeira'
-    ]
     today = datetime.today()
     dict_arg = {
         'ano': f'{today.year}-01-31',
@@ -38,13 +48,13 @@ def bcb_calendar(arg, logger = None):
     }
     dataframes = []
     # Fetch data for each item in the predefined list
-    for item in lista:
+    for item in AGENDAS:
         url = f"https://www.bcb.gov.br/api/servico/sitebcb/agendas?lista={item}&inicioAgenda='{dict_arg[arg]}'&fimAgenda='{today.year}-12-31'"
         response = requests.get(url)
         if response.ok:
             data = response.json().get('conteudo')
             if data:
-                dataframes.append(pd.DataFrame(data))
+                dataframes.append(pd.DataFrame(data).assign(agenda=item))
     if not dataframes:
         return None
     # Concatenate all DataFrames into a single DataFrame
@@ -75,10 +85,9 @@ def bcb_calendar(arg, logger = None):
             return None
     df['descricao'] = df.apply(update_descricao, axis=1)
 
-    ref_dates_cambial = df.query('evento == "Estatísticas do setor externo"').index.to_list()
+    ref_dates_cambial = df.query('agenda == "Estatísticas do setor externo"').index.to_list()
     if ref_dates_cambial:
         dates_cambial = [(pd.to_datetime(date) + BDay(3)) for date in ref_dates_cambial]
-        cambial_evento = 'Fluxo Cambial'
         cambial_fim_evento = None
         cambial_local = None
         cambial_dia_inteiro = 'Não'
@@ -87,7 +96,8 @@ def bcb_calendar(arg, logger = None):
         for dataEvento, descricao in zip(dates_cambial, ref_dates_cambial):
             cambial_rows.append({
                 'dataEvento': dataEvento.strftime('%Y-%m-%d'),  # Convert to datetime
-                'evento': cambial_evento,
+                'evento': FLUXO_CAMBIAL,
+                'agenda': FLUXO_CAMBIAL,
                 'fimEvento': cambial_fim_evento,
                 'descricao': descricao,
                 'local': cambial_local,
@@ -98,24 +108,15 @@ def bcb_calendar(arg, logger = None):
         df = pd.concat([df, cambial_df])
         df.sort_index(inplace=True)
 
-    try:
-        df = df.loc[f'{today.date()}']
-        if isinstance(df, pd.DataFrame):
-            logger.info(f"{len(df)} indicators release predicted for today")
-            return df
-        elif isinstance(df, pd.Series):
-            logger.info(f"{len(df)} indicators release predicted for today")
-            return df.to_frame().T
-        else:
-            logger.info("No data returned from BCB scheduler")
-            return None
-    except KeyError:
+    # A mask keeps a DataFrame even when a single event is due today: df.loc[day]
+    # gave a Series then, and the log counted its columns as events.
+    today_df = df[df.index == f'{today.date()}']
+    if today_df.empty:
         logger.info(f"No data scheduled for {today.date()}")
         return None
-    except Exception as e:
-        logger.error(f"Unexpected error filtering BCB calendar for {today.date()}: {e}")
-        return None
-    
+    logger.info(f"{len(today_df)} indicators release predicted for today")
+    return today_df
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     _logger = logging.getLogger(__name__)

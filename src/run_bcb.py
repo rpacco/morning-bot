@@ -38,6 +38,19 @@ _TXT_FUNCTIONS = {
 }
 
 
+def match_catalog(calendar_df: pd.DataFrame, cat_bcb: pd.DataFrame) -> pd.DataFrame:
+    """
+    Catalog entries of the events due today, one row per entry.
+
+    An entry's 'evento' names the agenda list it is published in (bcb_sched.AGENDAS,
+    case aside), not the event's display name, which the BCB changes: matching on
+    the name lost every IBC-Br of 2026.
+    """
+    due = calendar_df.drop(columns='evento').assign(_list=calendar_df['agenda'].str.casefold())
+    catalog = cat_bcb.assign(_list=cat_bcb['evento'].str.casefold())
+    return due.merge(catalog, on='_list').drop(columns='_list')
+
+
 def run_bcb(logger: logging.Logger, already_posted: set[str]) -> RunResult:
     """
     Run the BCB scheduler crawler: fetch, visualize, and post each indicator.
@@ -56,7 +69,7 @@ def run_bcb(logger: logging.Logger, already_posted: set[str]) -> RunResult:
     try:
         calendar_df = bcb_calendar('mes', logger=logger)
         if calendar_df is not None:
-            df = calendar_df.merge(cat_bcb, on='evento')
+            df = match_catalog(calendar_df, cat_bcb)
         else:
             logger.warning("BCB calendar returned None")
             df = pd.DataFrame()
