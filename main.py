@@ -52,6 +52,7 @@ def main_run(request):
     from src.run_bcb import run_bcb
     from src.run_ppi import run_ppi
     from src.run_ssp import run_ssp
+    from src.run_ssp_phones import run_ssp_phones
 
     logger.info("Starting morning-bot execution")
 
@@ -90,6 +91,11 @@ def main_run(request):
             except Exception as exc:
                 logger.error("Scraper '%s' raised an uncaught exception: %s", name, exc)
                 results[name] = RunResult(source=name, errors=1, message=str(exc))
+
+    # Runs alone, after the drafts above are out: when the SSP updates a
+    # spreadsheet, reading it takes minutes of CPU and most of the memory.
+    results["ssp_phones"] = run_ssp_phones(logger, already_posted)
+    log_structured(logger, "INFO", "Scraper finished: ssp_phones", **results["ssp_phones"].as_log_fields())
 
     # ---- Summary log ----------------------------------------------------------
     summary = {name: r.summary() if isinstance(r, RunResult) else r for name, r in results.items()}

@@ -66,6 +66,7 @@ _SEARCH_TERMS: list[tuple[str, list[str]]] = [
     (r"Crédito", ['"saldo de crédito"', '"estoque de crédito"', '"concessões de crédito"']),
     (r"diesel", ["(diesel defasagem)", "(diesel Abicom)"]),
     (r"gasolina", ["(gasolina defasagem)", "(gasolina Abicom)"]),
+    (r"celular", ['"roubo de celular"', '"roubos de celular"', '"furto de celular"']),
     (r"roubos", ["(roubos SSP)", '(roubos "São Paulo")']),
 ]
 

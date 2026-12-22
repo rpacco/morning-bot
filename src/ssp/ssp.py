@@ -27,7 +27,10 @@ def get_data(ano: str, tipo: str, grupo: str):
     }
     url_base = f'https://www.ssp.sp.gov.br/v1/OcorrenciasMensais/RecuperaDadosMensaisAgrupados?ano={ano}&grupoDelito=6&tipoGrupo={tipo}&idGrupo={grupo}'
     response = requests.get(url_base)
-    json_raw = json.loads(response.content)['data'][0]['listaDados']
+    data = json.loads(response.content)['data']
+    if not data:
+        return None  # a year without any month yet, as every January
+    json_raw = data[0]['listaDados']
     df_raw = pd.DataFrame(json_raw)
     df = df_raw[['janeiro',
         'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto',
@@ -46,8 +49,10 @@ def get_data(ano: str, tipo: str, grupo: str):
 
 
 def wrangle_data():
-    estado_df = pd.concat([get_data(str(year), 'ESTADO', '0') for year in range(2022, int(datetime.today().date().year) + 1)], axis=0)
-    capital_df = pd.concat([get_data(str(year), 'REGIÃO', '1') for year in range(2022, int(datetime.today().date().year) + 1)], axis=0)
+    years = [str(year) for year in range(2022, datetime.today().year + 1)]
+    # pd.concat skips the None of a year without data
+    estado_df = pd.concat([get_data(year, 'ESTADO', '0') for year in years], axis=0)
+    capital_df = pd.concat([get_data(year, 'REGIÃO', '1') for year in years], axis=0)
 
     merged_df = estado_df.merge(capital_df, on='date', suffixes=['_estado', '_capital'])
     merged_df.columns = [col.split('_')[-1] for col in merged_df.columns]

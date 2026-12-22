@@ -4,7 +4,12 @@ from src.ssp.build_messages import generate_tweet_text
 from utils.delivery import deliver_draft
 from src.ssp.gen_viz import gen_viz
 from src.models import RunResult
-from datetime import datetime
+from datetime import date, datetime
+
+
+def is_previous_month(last: date, today: date) -> bool:
+    """Whether the last available data is of the month before today's (just published)."""
+    return (today.year * 12 + today.month) - (last.year * 12 + last.month) == 1
 
 
 def run_ssp(logger: logging.Logger, already_posted: set[str]) -> RunResult:
@@ -34,9 +39,7 @@ def run_ssp(logger: logging.Logger, already_posted: set[str]) -> RunResult:
             logger.warning("No data returned from SSP crawler")
             return RunResult(source="ssp", no_data=1)
             
-        # The SSP logic checks if the last available data matches exactly 1 month ago
-        # (meaning the previous month's data was just published)
-        if df.index[-1].date().month == (today.month + 12 - 1) % 12:
+        if is_previous_month(df.index[-1].date(), today):
             twt_txt = generate_tweet_text(df)
             chart = gen_viz(df)
             deliver_draft("ssp", title, twt_txt, chart)

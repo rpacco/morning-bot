@@ -107,6 +107,14 @@ Nada é postado no X automaticamente. Para cada indicador divulgado, o bot manda
 
 As opções não têm botões nem registro próprio: o status continua na mensagem do rascunho. Se uma opção falhar, o rascunho não é afetado. Se você postar só a frase pronta, sem o texto do rascunho, mande o link do post como resposta ao rascunho ou a um dos gráficos, porque o bot não acha o rascunho pelo texto.
 
+**Celulares roubados em São Paulo.** Quando a SSP-SP publica um mês novo na base "Celulares Subtraídos" (cerca de uma vez por mês, sem data marcada), chegam três gráficos:
+
+* **Mapa da capital** (rascunho principal, com os botões): a variação dos roubos no ano em cada um dos 93 distritos policiais, com as 5 maiores altas e as 5 maiores quedas em número de casos.
+* **Horário** (opção): roubos na capital por dia da semana e hora, nos últimos 12 meses. Não há versão para furtos porque dois terços deles não têm hora.
+* **Evolução** (opção): roubos e furtos por mês no estado, contra o ano anterior.
+
+Cada boletim conta uma vez (delegacia + ano + número) e no lugar onde o crime ocorreu, como pede a metodologia da SSP. A base não é estatística oficial, e os posts dizem isso. As planilhas têm cerca de 100 MB, então o bot só baixa uma quando ela muda, no máximo uma por execução, e guarda no Firestore (coleção `state`) apenas os totais por mês. Para simular: `python -m src.run_ssp_phones --dry-run --out <pasta>`.
+
 **Registro do seu post.** Depois de postar um rascunho, mande o link do seu post no chat do bot, ou compartilhe o post pelo app do X com o chat. O bot reconhece que o post é do @EconDataViz (ou da conta em `X_HANDLE`) e acha o rascunho de origem. Ele usa a mensagem do rascunho, se o link vier como resposta a ela, ou procura nos rascunhos dos últimos 7 dias o texto mais parecido com o do post. O rascunho vira **✅ Postado**, como se você tivesse tocado no botão. O link só fica guardado no Firestore (`post_url`) se o post tiver imagem, conferida pelo embed do X. As respostas só citam posts com o gráfico, e um post sem imagem é marcado como postado, mas nunca é citado. O botão **Abrir no X** do rascunho preenche só o texto, então anexe o gráfico antes de postar.
 
 **Sugestões de resposta.** Achou um post de outra conta para responder? Mande o link dele no chat. O bot lê o post pelo embed público do X e manda ao modelo de linguagem os nossos posts dos últimos 7 dias, mais os rascunhos de hoje ainda não postados. O modelo escolhe o nosso post sobre o mesmo assunto e escreve 3 respostas com ângulos diferentes, usando os números desse post: o número que faltou, o contexto e uma leitura curta.
@@ -143,7 +151,7 @@ Para testar um coletor sem enviar nada: `python -m src.run_bcb --dry-run` (tamb�
 | IBGE | API oficial de calendário (`servicodados.ibge.gov.br/api/v3/calendario`) + API do SIDRA |
 | FGV IBRE | Calendário público do Portal IBRE; dados do IGP-M (com IPA-M e IPC-M) e do IGP-DI (com IPA-DI) pelas cópias no SGS do BCB. O portal de dados do FGV passou a exigir captcha e MFA no login (dez/2026), então IGP-10, Sondagens, ICE, IIE-Br, IAEmp, IVAR e Monitor do PIB estão sem fonte pública. A variação em 12 meses recalculada pelo SGS pode diferir alguns centésimos do release; o rascunho avisa isso no Telegram. |
 | ABICOM | Relatórios diários do PPI no site da ABICOM |
-| SSP-SP | API de estatísticas da SSP |
+| SSP-SP | API de estatísticas da SSP e planilhas anuais de celulares subtraídos; áreas das delegacias pelo GeoSampa (`src/ssp/distritos_policiais.json`) |
 | ANFAVEA | **Desligada** (dez/2026): o site novo não tem mais as planilhas em Excel nem a data da coletiva na home, e a "Central de Dados" só entrega os dados por um endpoint interno. O código continua em `src/anfavea/` e `src/run_anfavea.py`. |
 
 **Tecnologias Utilizadas**

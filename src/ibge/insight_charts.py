@@ -22,7 +22,7 @@ HISTORY_MONTHS = 120
 TITLE_WIDTH = 46  # characters per line at the title's size
 
 
-def _wrap_title(title: str) -> list[str]:
+def wrap_title(title: str) -> list[str]:
     """Lines of similar length, instead of a full line and a last one with a single word."""
     lines = textwrap.wrap(title, width=TITLE_WIDTH)
     for width in range(TITLE_WIDTH - 1, 0, -1):
@@ -33,22 +33,22 @@ def _wrap_title(title: str) -> list[str]:
     return lines
 
 
-def _figure(title: str, subtitle: str):
+def figure_with_header(title: str, subtitle: str, source: str = SOURCE):
     """A 1280 px wide figure (what Telegram keeps) with our header and footer."""
     fig, ax = plt.subplots(figsize=(10.24, 7.62), dpi=125)
     fig.patch.set_facecolor("white")
-    lines = _wrap_title(title)
+    lines = wrap_title(title)
     fig.text(0.04, 0.955, "\n".join(lines), fontsize=23, fontweight="bold", color=INK, va="top", linespacing=1.2)
     below = 0.955 - 0.058 * len(lines)
     fig.text(0.04, below, subtitle, fontsize=13, color=MUTED, va="top")
-    fig.text(0.04, 0.025, SOURCE, fontsize=12, color=MUTED)
+    fig.text(0.04, 0.025, source, fontsize=12, color=MUTED)
     fig.text(0.96, 0.025, HANDLE, fontsize=13, fontweight="heavy", color=INK, ha="right")
     ax.spines[:].set_visible(False)
     ax.tick_params(length=0, labelsize=13, labelcolor=MUTED)
     return fig, ax, below - 0.075
 
 
-def _to_jpg(fig) -> BytesIO:
+def to_jpg(fig) -> BytesIO:
     buffer = BytesIO()
     fig.savefig(buffer, format="jpg", pil_kwargs={"quality": 92})
     plt.close(fig)
@@ -65,7 +65,7 @@ def yearly_rate_chart(insight: YearlyRate) -> BytesIO:
         start = min(start, max(since - 12, 0))
     shown = series.iloc[start:]
 
-    fig, ax, top = _figure(insight.title, f"Variação acumulada em 12 meses, em %, desde {month_short(shown.index[0])}")
+    fig, ax, top = figure_with_header(insight.title, f"Variação acumulada em 12 meses, em %, desde {month_short(shown.index[0])}")
     fig.subplots_adjust(left=0.07, right=0.86, top=top, bottom=0.12)
     ax.plot(shown.index, shown.values, color=BLUE, linewidth=2.2, solid_joinstyle="round", solid_capstyle="round")
     ax.grid(axis="y", color=GRID, linewidth=1)
@@ -101,13 +101,13 @@ def yearly_rate_chart(insight: YearlyRate) -> BytesIO:
         ax.annotate(f"{month_short(when)}: {number(value)}%", (when, value), xytext=(0, 12 if above else -12),
                     textcoords="offset points", fontsize=13, color=INK, ha="center", va="bottom" if above else "top",
                     path_effects=[withStroke(linewidth=4, foreground="white")])
-    return _to_jpg(fig)
+    return to_jpg(fig)
 
 
 def contributions_chart(insight: GroupContributions) -> BytesIO:
     """One horizontal bar per group: orange pushed the index up, blue held it down."""
     values: pd.Series = insight.values.iloc[::-1]  # barh draws from the bottom up
-    fig, ax, top = _figure(insight.title, insight.subtitle)
+    fig, ax, top = figure_with_header(insight.title, insight.subtitle)
     fig.subplots_adjust(left=0.31, right=0.93, top=top, bottom=0.09)
     ax.barh(values.index, values.values, height=0.5, color=[ORANGE if v > 0 else BLUE for v in values])
     ax.axvline(0, color=MUTED, linewidth=1)
@@ -118,4 +118,4 @@ def contributions_chart(insight: GroupContributions) -> BytesIO:
         ax.annotate(number(value, signed=True), (value, position), xytext=(7 if value >= 0 else -7, 0),
                     textcoords="offset points", fontsize=14, fontweight="bold", color=INK,
                     ha="left" if value >= 0 else "right", va="center")
-    return _to_jpg(fig)
+    return to_jpg(fig)

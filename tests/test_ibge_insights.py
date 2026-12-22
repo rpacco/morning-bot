@@ -6,7 +6,7 @@ import httpx
 import pandas as pd
 import pytest
 
-from src.ibge.insight_charts import _wrap_title, contributions_chart, yearly_rate_chart
+from src.ibge.insight_charts import wrap_title, contributions_chart, yearly_rate_chart
 from src.ibge.insights import (
     GROUPS,
     PRICE_INDICES,
@@ -150,10 +150,10 @@ def test_fetch_gives_up_after_the_last_attempt():
 
 
 def test_title_lines_are_balanced():
-    assert _wrap_title("Maior pressão no IPCA de outubro veio de alimentação") == [
+    assert wrap_title("Maior pressão no IPCA de outubro veio de alimentação") == [
         "Maior pressão no IPCA de", "outubro veio de alimentação",
     ]
-    assert _wrap_title("IPCA em 12 meses fica em 4,63%") == ["IPCA em 12 meses fica em 4,63%"]
+    assert wrap_title("IPCA em 12 meses fica em 4,63%") == ["IPCA em 12 meses fica em 4,63%"]
 
 
 @pytest.mark.parametrize("rates", [
