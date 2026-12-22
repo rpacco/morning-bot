@@ -37,6 +37,7 @@ from google.cloud import firestore
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "posts"
+_STATE_COLLECTION = "state"  # what a collector remembers between runs
 
 # Module-level singleton client.
 _db: Optional[firestore.Client] = None
@@ -142,6 +143,17 @@ def save_post_link(draft_id: str, url: str) -> Optional[dict]:
     doc.reference.update(update)
     logger.info("Draft %s linked to %s.", draft_id, url)
     return before
+
+
+def get_state(name: str) -> Optional[dict]:
+    """What a collector saved with save_state, or None."""
+    doc = _get_db().collection(_STATE_COLLECTION).document(name).get()
+    return doc.to_dict() if doc.exists else None
+
+
+def save_state(name: str, data: dict) -> None:
+    """Remember `data` (up to 1 MB) between runs, replacing what was there."""
+    _get_db().collection(_STATE_COLLECTION).document(name).set(data)
 
 
 def today_utc() -> str:
